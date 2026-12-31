@@ -1,0 +1,6 @@
+{
+  "name": "UniRed",
+  "description": "Plataforma web multi-asignatura de test universitarios con IA integrada y sincronización en la nube con Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
