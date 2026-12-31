@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, RotateCcw, Target } from "lucide-react";
 import { formatPenalty, formatScoreSigned } from "../lib/quizEngine";
+import { QuestionVisual } from "./QuestionVisual";
 import type { Block, SessionSummary, Topic } from "../types";
 
 interface ResultsViewProps {
@@ -301,6 +302,7 @@ export function ResultsView({
                     <span className="text-[var(--text-muted)]">{q.concept}</span>
                   </div>
                   <p className="mt-1.5 text-sm font-semibold">{q.prompt}</p>
+                  {q.visualText && <QuestionVisual visualText={q.visualText} compact />}
                   <p className="mt-1 text-xs text-[var(--text-muted)]">
                     Tu respuesta: <span className="text-[var(--text)]">{uText}</span>
                   </p>

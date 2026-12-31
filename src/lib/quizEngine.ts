@@ -1,3 +1,10 @@
+import {
+  normalizeChartSpec,
+  normalizeTableSpec,
+  serializeVisualSpec,
+  type VisualFigureKind,
+  type VisualFigureRole,
+} from "./visualTypes";
 import type {
   Block,
   CandidateQuestion,
@@ -779,6 +786,16 @@ export function buildTreeSchemaText(blocks: Block[], topics: Topic[]): string {
     .join("\n");
 }
 
+export interface FigureLookupEntry {
+  id: string;
+  title: string;
+  caption?: string;
+  kind?: VisualFigureKind;
+  role?: VisualFigureRole;
+  pageNumber?: number;
+  sourceFileName?: string;
+}
+
 export function validateAiQuestions(
   rawList: unknown,
   blocks: Block[],
@@ -786,11 +803,13 @@ export function validateAiQuestions(
   existingQuestions: Array<{ prompt: string; concept?: string; options?: string[] }>,
   fallbackOrigin: QuestionOrigin = "variant",
   fallbackBlockId = "",
-  fallbackTopicId = "unclassified"
+  fallbackTopicId = "unclassified",
+  figureLookup: FigureLookupEntry[] = []
 ): { candidates: CandidateQuestion[]; warnings: string[] } {
   const arr = Array.isArray(rawList) ? rawList : [];
   const blockSet = new Set(blocks.map((b) => b.id));
   const topicMap = new Map(topics.map((t) => [t.id, t]));
+  const figureMap = new Map(figureLookup.map((f) => [f.id, f]));
   const candidates: CandidateQuestion[] = [];
   const warnings: string[] = [];
 
@@ -876,6 +895,31 @@ export function validateAiQuestions(
             [...existingQuestions, ...candidates]
           );
 
+    let visualText = String(r.visualText || "").trim();
+    const matchedFigureId = String(r.matchedFigureId || "").trim();
+    const matchedFig = matchedFigureId ? figureMap.get(matchedFigureId) : undefined;
+    if (matchedFig) {
+      visualText = serializeVisualSpec({
+        type: "figure",
+        figureId: matchedFig.id,
+        title: matchedFig.title,
+        ...(matchedFig.caption ? { caption: matchedFig.caption } : {}),
+        ...(matchedFig.kind ? { kind: matchedFig.kind } : {}),
+        ...(matchedFig.role ? { role: matchedFig.role } : {}),
+        ...(matchedFig.pageNumber ? { pageNumber: matchedFig.pageNumber } : {}),
+        ...(matchedFig.sourceFileName ? { sourceFileName: matchedFig.sourceFileName } : {}),
+      });
+    } else if (r.generatedVisual && typeof r.generatedVisual === "object") {
+      const gv = r.generatedVisual as Record<string, unknown>;
+      if (gv.type === "chart") {
+        const chartSpec = normalizeChartSpec(gv);
+        if (chartSpec) visualText = serializeVisualSpec(chartSpec);
+      } else if (gv.type === "table") {
+        const tableSpec = normalizeTableSpec(gv);
+        if (tableSpec) visualText = serializeVisualSpec(tableSpec);
+      }
+    }
+
     candidates.push({
       tempId: makeId("cand"),
       type,
@@ -888,7 +932,7 @@ export function validateAiQuestions(
       sourceSection: String(r.sourceSection || "").trim(),
       sourceQuote: String(r.sourceQuote || "").trim(),
       prompt,
-      visualText: String(r.visualText || "").trim(),
+      visualText,
       options,
       correctIndices,
       explanation:

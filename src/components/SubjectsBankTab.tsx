@@ -9,6 +9,14 @@ import {
   X,
 } from "lucide-react";
 import { isQuestionUnclassified, normText } from "../lib/quizEngine";
+import {
+  getVisualBadgeLabel,
+  hasRichVisual,
+  parseVisualText,
+  serializeVisualSpec,
+  type VisualFigureMeta,
+} from "../lib/visualTypes";
+import { QuestionVisual } from "./QuestionVisual";
 import type {
   Block,
   ConfidenceLevel,
@@ -23,6 +31,7 @@ interface SubjectsBankTabProps {
   blocks: Block[];
   topics: Topic[];
   questions: Question[];
+  figures?: VisualFigureMeta[];
   onCreateQuestion: (data: QuestionDoc) => Promise<void>;
   onUpdateQuestion: (id: string, patch: Partial<QuestionDoc>) => Promise<void>;
   onDeleteQuestion: (id: string) => Promise<void>;
@@ -40,6 +49,7 @@ export function SubjectsBankTab({
   blocks,
   topics,
   questions,
+  figures = [],
   onCreateQuestion,
   onUpdateQuestion,
   onDeleteQuestion,
@@ -185,6 +195,7 @@ export function SubjectsBankTab({
     if (fState === "mastered" && !q.mastered) return false;
     if (fState === "unclassified" && !isQuestionUnclassified(q, blocks, topics))
       return false;
+    if (fState === "visual" && !q.visualText.trim()) return false;
     if (
       normSearch &&
       !normText(`${q.prompt} ${q.concept} ${q.explanation}`).includes(normSearch)
@@ -373,6 +384,7 @@ export function SubjectsBankTab({
               <option value="wrong">Falladas</option>
               <option value="mastered">Dominadas</option>
               <option value="unclassified">Sin clasificar</option>
+              <option value="visual">Con visual</option>
             </select>
           </div>
         </div>
@@ -429,6 +441,16 @@ export function SubjectsBankTab({
                       {q.wrongCount > 0 && (
                         <span className="font-mono text-[var(--accent-bad)] tabular-nums">
                           · Fallos ×{q.wrongCount}
+                        </span>
+                      )}
+                      {getVisualBadgeLabel(q.visualText) && (
+                        <span className="rounded-md bg-[var(--primary)]/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--primary)]">
+                          {getVisualBadgeLabel(q.visualText)}
+                        </span>
+                      )}
+                      {!hasRichVisual(q.visualText) && q.visualText.trim() && (
+                        <span className="rounded-md bg-[var(--surface2)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                          Texto visual
                         </span>
                       )}
                     </div>
@@ -712,16 +734,83 @@ export function SubjectsBankTab({
                 )}
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                  Texto visual / tabla / código (opcional)
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-[var(--text-muted)]">
+                  Imagen de la biblioteca, gráfica o texto visual (opcional)
                 </label>
-                <textarea
-                  rows={2}
-                  value={qVisual}
-                  onChange={(e) => setQVisual(e.target.value)}
-                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-2.5 font-mono text-xs"
-                />
+                {figures.length > 0 && (
+                  <select
+                    value={(() => {
+                      const p = parseVisualText(qVisual);
+                      if (p.mode === "structured" && p.spec.type === "figure") {
+                        return p.spec.figureId;
+                      }
+                      if (p.mode === "structured") return "__generated__";
+                      return "";
+                    })()}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__generated__") return;
+                      if (!val) {
+                        setQVisual("");
+                        return;
+                      }
+                      const fig = figures.find((f) => f.id === val);
+                      if (fig) {
+                        setQVisual(
+                          serializeVisualSpec({
+                            type: "figure",
+                            figureId: fig.id,
+                            title: fig.title,
+                            ...(fig.caption ? { caption: fig.caption } : {}),
+                            kind: fig.kind,
+                            role: fig.role,
+                            pageNumber: fig.pageNumber,
+                            sourceFileName: fig.sourceFileName,
+                          })
+                        );
+                      }
+                    }}
+                    className="min-h-[38px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
+                  >
+                    <option value="">Sin figura vinculada</option>
+                    {parseVisualText(qVisual).mode === "structured" &&
+                      (parseVisualText(qVisual) as { mode: "structured"; spec: { type: string } }).spec.type !== "figure" && (
+                        <option value="__generated__">
+                          Gráfica / tabla generada por IA (se conserva)
+                        </option>
+                      )}
+                    {figures.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        [{f.role === "theory" ? "Teoría" : "Examen"} p.{f.pageNumber}]{" "}
+                        {f.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {qVisual.trim() && (
+                  <QuestionVisual visualText={qVisual} compact />
+                )}
+                {parseVisualText(qVisual).mode !== "structured" && (
+                  <textarea
+                    rows={2}
+                    value={qVisual}
+                    onChange={(e) => setQVisual(e.target.value)}
+                    placeholder="Texto plano, tabla ASCII o código opcional…"
+                    className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-2.5 font-mono text-xs"
+                  />
+                )}
+                {parseVisualText(qVisual).mode === "structured" && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setQVisual("")}
+                      className="text-xs font-semibold text-[var(--accent-bad)] hover:underline"
+                    >
+                      Quitar apoyo visual
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>

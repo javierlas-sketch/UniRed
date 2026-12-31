@@ -44,6 +44,15 @@ import {
 import { clearAllChunkCaches } from "./lib/chunkCache";
 import { clearStructureAnalysisCache } from "./lib/aiClient";
 import {
+  clearFigureUrlCache,
+  deleteFigureById,
+  deleteFiguresByFile,
+  deleteFiguresBySubject,
+  listFiguresBySubject,
+  updateFigureMeta,
+} from "./lib/figureStore";
+import type { VisualFigureMeta } from "./lib/visualTypes";
+import {
   buildSessionBatch,
   getProceduralByFamily,
   isQuestionUnclassified,
@@ -148,6 +157,7 @@ export default function App() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [activeSubjectId, setActiveSubjectId] = useState<string>("");
   const [bundle, setBundle] = useState<SubjectBundle | null>(null);
+  const [figures, setFigures] = useState<VisualFigureMeta[]>([]);
 
   const [activeTab, setActiveTab] = useState<MainTab>("quiz");
   const [subjectsSubtab, setSubjectsSubtab] =
@@ -261,6 +271,29 @@ export default function App() {
     [notify]
   );
 
+  const refreshFigures = useCallback(async () => {
+    if (!user || !bundle?.subject.id) {
+      setFigures([]);
+      return;
+    }
+    const list = await listFiguresBySubject(user.uid, bundle.subject.id);
+    setFigures(list);
+  }, [user, bundle?.subject.id]);
+
+  useEffect(() => {
+    if (!user || !bundle?.subject.id) {
+      setFigures([]);
+      return;
+    }
+    let alive = true;
+    void listFiguresBySubject(user.uid, bundle.subject.id).then((list) => {
+      if (alive) setFigures(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [user, bundle?.subject.id]);
+
   // Suscripción al estado de autenticación de Google
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
@@ -271,11 +304,13 @@ export default function App() {
         bundleCacheRef.current.clear();
         clearAllChunkCaches();
         clearStructureAnalysisCache();
+        clearFigureUrlCache();
         pendingStatsRef.current = null;
         setStatsSaveError(null);
         setSubjects([]);
         setActiveSubjectId("");
         setBundle(null);
+        setFigures([]);
         setSession(null);
         setSummary(null);
         setLoadError(null);
@@ -1127,6 +1162,7 @@ export default function App() {
     try {
       setDataLoading(true);
       await deleteSubjectDeep(user.uid, id);
+      await deleteFiguresBySubject(user.uid, id);
       bundleCacheRef.current.delete(id);
       const remaining = subjects.filter((s) => s.id !== id);
       setSubjects(remaining);
@@ -1455,6 +1491,8 @@ export default function App() {
     if (res.action !== "confirm") return;
     try {
       await deleteSourceFileDeep(user.uid, bundle.subject.id, fileId);
+      await deleteFiguresByFile(user.uid, bundle.subject.id, fileId);
+      setFigures((prev) => prev.filter((fg) => fg.sourceFileId !== fileId));
       setBundle((prev) =>
         prev
           ? {
@@ -1467,6 +1505,32 @@ export default function App() {
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
+  };
+
+  const handleUpdateFigure = async (
+    figureId: string,
+    patch: Partial<Pick<VisualFigureMeta, "title" | "caption" | "kind" | "blockId">>
+  ) => {
+    const updated = await updateFigureMeta(figureId, patch);
+    if (updated) {
+      setFigures((prev) => prev.map((f) => (f.id === figureId ? updated : f)));
+      notify("Figura actualizada.", "ok");
+    }
+  };
+
+  const handleDeleteFigure = async (figureId: string) => {
+    const res = await askDialog({
+      title: "Eliminar figura",
+      message:
+        "Se eliminará este recorte de la biblioteca local de este dispositivo. Las preguntas que lo usaban mostrarán un aviso.",
+      confirmLabel: "Eliminar",
+      cancelLabel: "Cancelar",
+      danger: true,
+    });
+    if (res.action !== "confirm") return;
+    await deleteFigureById(figureId);
+    setFigures((prev) => prev.filter((f) => f.id !== figureId));
+    notify("Figura eliminada de la biblioteca.", "ok");
   };
 
   const handleLoadFileChunks = async (fileId: string): Promise<SourceChunk[]> => {
@@ -2274,11 +2338,16 @@ export default function App() {
 
             {subjectsSubtab === "files" && (
               <SubjectsFilesTab
+                uid={user.uid}
                 subject={bundle.subject}
                 blocks={bundle.blocks}
                 topics={bundle.topics}
                 questions={bundle.questions}
                 sourceFiles={bundle.sourceFiles}
+                figures={figures}
+                onRefreshFigures={refreshFigures}
+                onUpdateFigure={handleUpdateFigure}
+                onDeleteFigure={handleDeleteFigure}
                 onSaveSourceFile={handleSaveSourceFile}
                 onUpdateSourceFile={handleUpdateSourceFile}
                 onDeleteSourceFile={handleDeleteSourceFile}
@@ -2299,6 +2368,7 @@ export default function App() {
                 blocks={bundle.blocks}
                 topics={bundle.topics}
                 questions={bundle.questions}
+                figures={figures}
                 onCreateQuestion={handleCreateQuestion}
                 onUpdateQuestion={handleUpdateQuestion}
                 onDeleteQuestion={handleDeleteQuestion}

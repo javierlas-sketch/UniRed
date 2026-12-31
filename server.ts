@@ -15,12 +15,11 @@ const MODEL_NAME = "gemini-helium";
 const GOOGLE_CERTS_URL =
   "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 
-const ALLOWED_ATTACHMENT_MIMES = new Set([
-  "application/pdf",
+const ALLOWED_PDF_MIMES = new Set(["application/pdf"]);
+const ALLOWED_PAGE_IMAGE_MIMES = new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
-  "image/gif",
 ]);
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BASE64_LEN = 16 * 1024 * 1024;
@@ -683,7 +682,10 @@ type AttachmentInput = {
   name?: string;
 };
 
-function sanitizeAttachments(raw: unknown): AttachmentInput[] {
+function sanitizeAttachments(
+  raw: unknown,
+  pdfOnly = true
+): AttachmentInput[] {
   if (!Array.isArray(raw)) return [];
   const valid: AttachmentInput[] = [];
   for (const item of raw.slice(0, MAX_ATTACHMENTS)) {
@@ -692,15 +694,22 @@ function sanitizeAttachments(raw: unknown): AttachmentInput[] {
       continue;
     }
     const mime = att.mimeType.trim().toLowerCase();
-    if (!ALLOWED_ATTACHMENT_MIMES.has(mime)) {
+    const allowed = pdfOnly
+      ? ALLOWED_PDF_MIMES.has(mime)
+      : ALLOWED_PDF_MIMES.has(mime) || ALLOWED_PAGE_IMAGE_MIMES.has(mime);
+    if (!allowed) {
       throw Object.assign(
-        new Error(`Formato de adjunto no compatible (${mime}). Usa PDF, PNG, JPG, WEBP o texto.`),
+        new Error(
+          pdfOnly
+            ? `Solo se admiten archivos PDF (${mime}). Exporta el documento a PDF e inténtalo de nuevo.`
+            : `Formato de página no compatible (${mime}).`
+        ),
         { status: 400, code: "UNSUPPORTED_MEDIA_TYPE" }
       );
     }
     if (att.base64.length === 0 || att.base64.length > MAX_ATTACHMENT_BASE64_LEN) {
       throw Object.assign(
-        new Error("El adjunto supera el tamaño máximo permitido (máx. 12 MB)."),
+        new Error("El archivo PDF supera el tamaño máximo permitido (máx. 12 MB)."),
         { status: 413, code: "PAYLOAD_TOO_LARGE" }
       );
     }
@@ -1042,6 +1051,221 @@ app.post("/api/ai/summarize-style", async (req, res) => {
   }
 });
 
+app.post("/api/ai/detect-figures", async (req, res) => {
+  try {
+    const ai = getGeminiClient();
+    const { subjectName, role, pages, treeSchema } = req.body ?? {};
+    const safeName = String(subjectName || "Asignatura").slice(0, 120);
+    const safeRole = role === "official" ? "official" : "theory";
+    const safeTree = String(treeSchema || "").slice(0, 6000);
+
+    if (!Array.isArray(pages) || pages.length === 0) {
+      sendJsonGzipped(req, res, 200, { figures: [] });
+      return;
+    }
+
+    const cleanPages: Array<{ pageNumber: number; mimeType: string; base64: string }> = [];
+    for (const rawPage of pages.slice(0, 18)) {
+      const p = rawPage as { pageNumber?: unknown; mimeType?: unknown; base64?: unknown };
+      const pageNumber = Number(p?.pageNumber);
+      const mimeType = String(p?.mimeType || "image/jpeg").trim().toLowerCase();
+      const base64 = typeof p?.base64 === "string" ? p.base64 : "";
+      if (
+        !Number.isInteger(pageNumber) ||
+        pageNumber < 1 ||
+        !ALLOWED_PAGE_IMAGE_MIMES.has(mimeType) ||
+        base64.length < 100 ||
+        base64.length > 4 * 1024 * 1024
+      ) {
+        continue;
+      }
+      cleanPages.push({ pageNumber, mimeType, base64 });
+    }
+
+    if (cleanPages.length === 0) {
+      sendJsonGzipped(req, res, 200, { figures: [] });
+      return;
+    }
+
+    // Procesar hasta 4 páginas por lote, concurrencia 2
+    const batches: Array<typeof cleanPages> = [];
+    for (let i = 0; i < cleanPages.length; i += 4) {
+      batches.push(cleanPages.slice(i, i + 4));
+    }
+
+    const figSchema = {
+      type: "text" as const,
+      mime_type: "application/json" as const,
+      schema: {
+        type: "object",
+        properties: {
+          figures: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                pageNumber: { type: "integer" },
+                box_2d: {
+                  type: "array",
+                  items: { type: "number" },
+                },
+                title: { type: "string" },
+                caption: { type: "string" },
+                kind: {
+                  type: "string",
+                  enum: ["chart", "table", "clinical", "diagram", "image"],
+                },
+                keywords: {
+                  type: "array",
+                  items: { type: "string" },
+                },
+                blockId: { type: "string" },
+                topicId: { type: "string" },
+                questionHint: { type: "string" },
+              },
+              required: [
+                "pageNumber",
+                "box_2d",
+                "title",
+                "caption",
+                "kind",
+                "keywords",
+              ],
+            },
+          },
+        },
+        required: ["figures"],
+      },
+    };
+
+    const runPageBatch = async (batch: typeof cleanPages) => {
+      const pageListStr = batch.map((p) => p.pageNumber).join(", ");
+      const blocks: Array<Record<string, unknown>> = [];
+      for (const p of batch) {
+        blocks.push({
+          type: "text",
+          text: `[Página ${p.pageNumber} del PDF]`,
+        });
+        blocks.push({
+          type: "image",
+          mime_type: p.mimeType,
+          data: p.base64,
+        });
+      }
+      blocks.push({
+        type: "text",
+        text: `Examina las páginas ${pageListStr} de un PDF de ${
+          safeRole === "official" ? "examen tipo test" : "teoría/apuntes"
+        } de "${safeName}".
+Localiza TODAS las figuras académicas relevantes útiles para preguntas de examen: gráficas, curvas, tablas de datos, imágenes médicas o casos clínicos (radiografías, ECG, fotos, microscopía), diagramas, esquemas, circuitos o planos.
+IGNORA estrictamente: logotipos universitarios, iconos decorativos, marcas de agua, números de página, encabezados/pies de página, bordes y bloques que solo contienen párrafos de texto normal.
+
+Para cada figura encontrada devuelve:
+- pageNumber: número exacto de página indicado arriba.
+- box_2d: [ymin, xmin, ymax, xmax] en coordenadas enteras normalizadas de 0 a 1000 ajustadas con precisión alrededor de la figura completa (incluyendo ejes, leyendas o títulos propios de la figura si están pegados a ella).
+- title: título corto y descriptivo en español (p. ej. "Curva de disociación de la hemoglobina").
+- caption: descripción breve (1 frase) de qué muestra o qué valores/estructuras destacan.
+- kind: "chart" | "table" | "clinical" | "diagram" | "image".
+- keywords: 3 a 6 palabras clave en español útiles para emparejar esta figura con futuras preguntas de examen.
+${
+  safeRole === "official"
+    ? '- questionHint: número o frase inicial de la pregunta asociada a esta imagen (si aplica).'
+    : ""
+}
+${
+  safeTree
+    ? `- Si encaja claramente con un bloque/tema de este árbol, usa sus IDs exactos en blockId y topicId; si no, déjalos vacíos:\n${safeTree}`
+    : ""
+}
+
+Si una página no contiene ninguna figura académica relevante, no inventes ninguna.`,
+      });
+
+      const interaction = await callGeminiWithRetry(
+        () =>
+          ai.interactions.create({
+            model: MODEL_NAME,
+            system_instruction:
+              "Eres un especialista en visión artificial académica. Detecta con precisión figuras, gráficas, tablas, diagramas e imágenes clínicas en páginas de PDF y devuelve estrictamente JSON conforme al esquema.",
+            input: blocks as never,
+            generation_config: { thinking_level: "minimal" },
+            store: false,
+            response_format: figSchema,
+          }),
+        { timeoutMs: 65_000, maxRetries: 2 }
+      );
+
+      const rawText = interaction.output_text?.trim() || "";
+      if (!rawText) return [];
+      const parsed = JSON.parse(cleanJsonString(rawText)) as {
+        figures?: Array<Record<string, unknown>>;
+      };
+      return Array.isArray(parsed?.figures) ? parsed.figures : [];
+    };
+
+    const settled = await runWithConcurrency(batches, 2, runPageBatch);
+    const validPages = new Set(cleanPages.map((p) => p.pageNumber));
+    const out: Array<{
+      pageNumber: number;
+      box2d: [number, number, number, number];
+      title: string;
+      caption: string;
+      kind: "chart" | "table" | "clinical" | "diagram" | "image";
+      keywords: string[];
+      blockId: string;
+      topicId: string;
+      questionHint: string;
+    }> = [];
+
+    for (const r of settled) {
+      if (r.status !== "fulfilled") continue;
+      for (const f of r.value) {
+        const pageNumber = Number(f?.pageNumber);
+        const box = Array.isArray(f?.box_2d) ? f.box_2d.map(Number) : [];
+        if (!validPages.has(pageNumber) || box.length !== 4) continue;
+        if (box.some((n) => !Number.isFinite(n))) continue;
+        const y1 = Math.max(0, Math.min(1000, Math.round(Math.min(box[0], box[2]))));
+        const x1 = Math.max(0, Math.min(1000, Math.round(Math.min(box[1], box[3]))));
+        const y2 = Math.max(0, Math.min(1000, Math.round(Math.max(box[0], box[2]))));
+        const x2 = Math.max(0, Math.min(1000, Math.round(Math.max(box[1], box[3]))));
+        // Descartar recortes diminutos (posibles iconos/ruido)
+        if (x2 - x1 < 70 || y2 - y1 < 60) continue;
+
+        const rawKind = String(f?.kind || "image").toLowerCase();
+        const kind = (
+          ["chart", "table", "clinical", "diagram", "image"].includes(rawKind)
+            ? rawKind
+            : "image"
+        ) as "chart" | "table" | "clinical" | "diagram" | "image";
+
+        const keywords = Array.isArray(f?.keywords)
+          ? f.keywords
+              .map((k) => String(k || "").trim())
+              .filter(Boolean)
+              .slice(0, 8)
+          : [];
+
+        out.push({
+          pageNumber,
+          box2d: [y1, x1, y2, x2],
+          title: String(f?.title || `Figura pág. ${pageNumber}`).trim().slice(0, 120),
+          caption: String(f?.caption || "").trim().slice(0, 260),
+          kind,
+          keywords,
+          blockId: String(f?.blockId || "").trim().slice(0, 80),
+          topicId: String(f?.topicId || "").trim().slice(0, 80),
+          questionHint: String(f?.questionHint || "").trim().slice(0, 160),
+        });
+      }
+    }
+
+    sendJsonGzipped(req, res, 200, { figures: out.slice(0, 32) });
+  } catch (err) {
+    const { status, code, message } = formatAiError(err);
+    res.status(status).json({ error: message, code });
+  }
+});
+
 app.post("/api/ai/generate-questions", async (req, res) => {
   try {
     const ai = getGeminiClient();
@@ -1058,10 +1282,12 @@ app.post("/api/ai/generate-questions", async (req, res) => {
       treeSchema,
       chunksText,
       avoidList,
+      figureCatalog,
+      examFiguresCatalog,
       attachments,
     } = req.body ?? {};
 
-    const safeAttachments = sanitizeAttachments(attachments);
+    const safeAttachments = sanitizeAttachments(attachments, true);
     const rawCount = Number(count);
     const hasExplicitCount = Number.isFinite(rawCount) && rawCount > 0;
     const safeCount = hasExplicitCount
@@ -1076,11 +1302,13 @@ app.post("/api/ai/generate-questions", async (req, res) => {
     const safeChunks = String(chunksText || "").slice(0, 26000);
     const safeAvoid = String(avoidList || "").slice(0, 8000);
     const safeStyle = String(styleSummary || "").slice(0, 1200);
+    const safeFigCatalog = String(figureCatalog || "").slice(0, 6000);
+    const safeExamFigs = String(examFiguresCatalog || "").slice(0, 4000);
     const wantStyleSummary = Boolean(includeStyleSummary);
 
     if (!safeChunks && safeAttachments.length === 0) {
       res.status(400).json({
-        error: "No hay teoría, texto ni archivo adjunto para generar preguntas.",
+        error: "No hay teoría, texto ni archivo PDF adjunto para generar preguntas.",
         code: "EMPTY_INPUT",
       });
       return;
@@ -1107,8 +1335,8 @@ app.post("/api/ai/generate-questions", async (req, res) => {
     if (role === "official") {
       if (mode === "official") {
         taskLine = safeCount
-          ? `EXTRAE literalmente hasta ${safeCount} preguntas tipo test del documento adjunto con sus respuestas correctas verificadas y una explicación clara en español. Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`
-          : `EXTRAE literalmente todas las preguntas tipo test completas y claras que aparezcan en el documento adjunto (hasta un máximo de ${OFFICIAL_EXTRACTION_CAP} para mantener una respuesta rápida), con sus respuestas correctas verificadas y una explicación clara en español. Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`;
+          ? `EXTRAE literalmente hasta ${safeCount} preguntas tipo test del documento PDF adjunto con sus respuestas correctas verificadas y una explicación clara en español. Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`
+          : `EXTRAE literalmente todas las preguntas tipo test completas y claras que aparezcan en el documento PDF adjunto (hasta un máximo de ${OFFICIAL_EXTRACTION_CAP} para mantener una respuesta rápida), con sus respuestas correctas verificadas y una explicación clara en español. Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`;
       } else if (mode === "mixed") {
         const pct = Math.max(0, Math.min(100, Number(officialPct) || 50));
         taskLine = safeCount
@@ -1137,6 +1365,12 @@ app.post("/api/ai/generate-questions", async (req, res) => {
       ? `\n\nAdemás, rellena "styleSummary" con un resumen breve en español (máximo 110 palabras) del estilo exacto de redacción de este examen: longitud habitual, tipo de trampas o distractores frecuentes, nivel de cálculo o aplicación práctica y tono académico.`
       : "";
 
+    const visualInstructions = `
+CONTENIDO VISUAL (RECORTES DE PDF Y GRÁFICAS/TABLAS IA):
+- Si una pregunta oficial o generada se refiere a una figura, gráfica, tabla o caso clínico del PDF de examen actual (listadas abajo) o de la Biblioteca visual de teoría, pon su ID exacto en "matchedFigureId".
+- Si una pregunta nueva/variante (origin="variant" o "extra") implica interpretar datos numéricos, comparar magnitudes, leer una curva o un cuadro clínico/tabla y NO hay una figura exacta que reutilizar, incluye "generatedVisual" con un gráfico ("chart": chartKind "bar"|"line"|"scatter") o tabla ("table") con valores coherentes, ejes etiquetados y unidades exactas. Asegúrate de que el enunciado y la explicación coincidan exactamente con esos números.
+- Si la pregunta NO necesita apoyo visual, deja "matchedFigureId" como "" y omite "generatedVisual".`;
+
     const prompt = `Eres un profesor universitario riguroso creando un banco de preguntas tipo test en español para "${safeName}".
 
 TAREA: ${taskLine}
@@ -1144,7 +1378,9 @@ TIPOS PERMITIDOS (reparte equilibradamente): ${typesDesc}.${styleTaskLine}
 ${safeStyle ? `\nESTILO DE EXAMEN A IMITAR:\n${safeStyle}\n` : ""}
 ÁRBOL CERRADO DE BLOQUES Y TEMAS (usa EXACTAMENTE los IDs indicados; si dudas usa topicId="unclassified" y classificationConfidence="low"):
 ${safeTree || 'Sin árbol previo: usa blockId="" y topicId="unclassified" y classificationConfidence="low".'}
-
+${safeExamFigs ? `\nFIGURAS RECORTADAS DE ESTE PDF DE EXAMEN (prioridad si la pregunta pertenece a ellas):\n${safeExamFigs}\n` : ""}
+${safeFigCatalog ? `\nBIBLIOTECA VISUAL DE LA TEORÍA GUARDADA (usa matchedFigureId si la pregunta pide o referencia alguna figura/caso clínico/gráfica de la teoría):\n${safeFigCatalog}\n` : ""}
+${visualInstructions}
 ${safeAvoid ? `\nANTI-REPETICIÓN (NO repetir ni reformular estos conceptos/enunciados):\n${safeAvoid}\n` : ""}
 ${safeChunks ? `\nMATERIAL DE REFERENCIA:\n${safeChunks}\n` : ""}
 
@@ -1154,7 +1390,7 @@ Reglas estrictas:
 - "options" debe contener entre 2 y 6 cadenas no vacías y distintas.
 - "correctIndices" debe contener índices enteros base 0 válidos dentro de "options".
 - "sourceSection" indica el apartado o página si se conoce; "sourceQuote" una cita literal breve (<=15 palabras) si aplica.
-- "visualText" solo si hay una tabla, captura o código corto en texto plano; si no, cadena vacía.`;
+- "visualText" solo si hay texto plano o código corto; si usas matchedFigureId o generatedVisual deja visualText vacío.`;
 
     const schemaProperties: Record<string, unknown> = {
       questions: {
@@ -1179,6 +1415,54 @@ Reglas estrictas:
             sourceQuote: { type: "string" },
             prompt: { type: "string" },
             visualText: { type: "string" },
+            matchedFigureId: { type: "string" },
+            generatedVisual: {
+              type: "object",
+              properties: {
+                type: { type: "string", enum: ["chart", "table"] },
+                chartKind: { type: "string", enum: ["bar", "line", "scatter"] },
+                title: { type: "string" },
+                caption: { type: "string" },
+                xLabel: { type: "string" },
+                yLabel: { type: "string" },
+                yUnit: { type: "string" },
+                series: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string" },
+                      unit: { type: "string" },
+                      points: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            label: { type: "string" },
+                            x: { type: "number" },
+                            y: { type: "number" },
+                          },
+                          required: ["label", "y"],
+                        },
+                      },
+                    },
+                    required: ["name", "points"],
+                  },
+                },
+                headers: {
+                  type: "array",
+                  items: { type: "string" },
+                },
+                rows: {
+                  type: "array",
+                  items: {
+                    type: "array",
+                    items: { type: "string" },
+                  },
+                },
+              },
+              required: ["type", "title"],
+            },
             options: {
               type: "array",
               items: { type: "string" },

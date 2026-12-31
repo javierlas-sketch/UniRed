@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  detectFiguresApi,
   detectStructureApi,
   generateQuestionsApi,
   isAbortedError,
@@ -25,11 +26,35 @@ import {
   type DetectedBlock,
 } from "../lib/aiClient";
 import {
+  buildFigureCatalogText,
+  saveFigureRecordsBatch,
+} from "../lib/figureStore";
+import {
+  cropPdfRegions,
+  extractPdfText,
+  isPdfFile,
+  renderPdfPagePreviews,
+} from "../lib/pdfEngine";
+import {
   buildTreeSchemaText,
   formatBytes,
+  makeId,
   splitTextIntoChunks,
   validateAiQuestions,
+  type FigureLookupEntry,
 } from "../lib/quizEngine";
+import {
+  parseVisualText,
+  serializeVisualSpec,
+  type VisualFigureMeta,
+  type VisualFigureRecord,
+} from "../lib/visualTypes";
+import { QuestionVisual } from "./QuestionVisual";
+import {
+  FigureCropReviewGrid,
+  TheoryFigureLibrary,
+  type ReviewableFigureCrop,
+} from "./TheoryFigureLibrary";
 import type {
   Block,
   BlockDoc,
@@ -44,11 +69,19 @@ import type {
 } from "../types";
 
 interface SubjectsFilesTabProps {
+  uid: string;
   subject: Subject;
   blocks: Block[];
   topics: Topic[];
   questions: Question[];
   sourceFiles: SourceFile[];
+  figures: VisualFigureMeta[];
+  onRefreshFigures: () => Promise<void>;
+  onUpdateFigure: (
+    figureId: string,
+    patch: Partial<Pick<VisualFigureMeta, "title" | "caption" | "kind" | "blockId">>
+  ) => Promise<void>;
+  onDeleteFigure: (figureId: string) => Promise<void>;
   onSaveSourceFile: (
     fileDoc: SourceFileDoc,
     chunks: Array<{
@@ -90,10 +123,13 @@ type FlowStep =
   | "official_with_extra";
 
 interface PreparedUpload {
+  file: File;
   name: string;
-  mimeType: string;
+  mimeType: "application/pdf";
   sizeBytes: number;
+  pageCount: number;
   text: string;
+  scannedOrSparse: boolean;
   attachments: AiAttachmentPayload[];
   savedFile: SourceFile | null;
   styleSummary: string;
@@ -106,27 +142,34 @@ type EditableDetectedBlock = Omit<DetectedBlock, "topics"> & {
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
+const MAX_FIGURE_SCAN_PAGES = 16;
+
+function revokeCropUrls(crops: ReviewableFigureCrop[]) {
+  for (const c of crops) {
+    if (c.previewUrl) URL.revokeObjectURL(c.previewUrl);
+  }
+}
 
 export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
-  const { subject, blocks, topics, questions, sourceFiles } = props;
+  const { uid, subject, blocks, topics, questions, sourceFiles, figures } = props;
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const [step, setStep] = useState<FlowStep>("upload");
   const [dragOver, setDragOver] = useState(false);
-  const [showPasteBox, setShowPasteBox] = useState(false);
-  const [pasteText, setPasteText] = useState("");
-
   const [upload, setUpload] = useState<PreparedUpload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   // Flujo Teoría
+  const [scanTheoryFigures, setScanTheoryFigures] = useState(true);
   const [detectedTree, setDetectedTree] = useState<EditableDetectedBlock[] | null>(null);
+  const [theoryCrops, setTheoryCrops] = useState<ReviewableFigureCrop[]>([]);
   const [theoryCandidates, setTheoryCandidates] = useState<CandidateQuestion[] | null>(null);
   const [theoryWarnings, setTheoryWarnings] = useState<string[]>([]);
 
   // Flujo Preguntas tipo test
+  const [examCrops, setExamCrops] = useState<ReviewableFigureCrop[]>([]);
   const [officialCandidates, setOfficialCandidates] = useState<CandidateQuestion[]>([]);
   const [extraCandidates, setExtraCandidates] = useState<CandidateQuestion[]>([]);
   const [officialWarnings, setOfficialWarnings] = useState<string[]>([]);
@@ -135,6 +178,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
   const activeAbortRef = useRef<AbortController | null>(null);
   const lastRetryRef = useRef<(() => Promise<void>) | null>(null);
+  const theoryCropsRef = useRef<ReviewableFigureCrop[]>([]);
+  const examCropsRef = useRef<ReviewableFigureCrop[]>([]);
+  theoryCropsRef.current = theoryCrops;
+  examCropsRef.current = examCrops;
 
   const cancelActiveRequest = () => {
     if (activeAbortRef.current) {
@@ -153,20 +200,23 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   useEffect(() => {
     return () => {
       cancelActiveRequest();
+      revokeCropUrls(theoryCropsRef.current);
+      revokeCropUrls(examCropsRef.current);
     };
   }, []);
 
-  const isTextFile = (file: File) =>
-    /\.(txt|md|csv)$/i.test(file.name) || file.type.startsWith("text/");
-
   const resetFlow = () => {
     cancelActiveRequest();
+    revokeCropUrls(theoryCropsRef.current);
+    revokeCropUrls(examCropsRef.current);
     lastRetryRef.current = null;
     setCanRetry(false);
     setBusy(null);
     setStep("upload");
     setUpload(null);
     setDetectedTree(null);
+    setTheoryCrops([]);
+    setExamCrops([]);
     setTheoryCandidates(null);
     setTheoryWarnings([]);
     setOfficialCandidates([]);
@@ -177,82 +227,73 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     setStatusMsg(null);
   };
 
+  const previewUrlMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const c of theoryCrops) map[c.tempId] = c.previewUrl;
+    for (const c of examCrops) map[c.tempId] = c.previewUrl;
+    return map;
+  }, [theoryCrops, examCrops]);
+
   const handleIncomingFile = async (file: File | null) => {
     setErrorMsg(null);
     setStatusMsg(null);
     if (!file) return;
+
+    if (!isPdfFile(file)) {
+      setErrorMsg(
+        `Solo se admiten archivos PDF («${file.name}» no es un PDF). Si tienes una presentación o documento, expórtalo a PDF antes de subirlo.`
+      );
+      return;
+    }
+
     if (file.size > MAX_UPLOAD_BYTES) {
       setErrorMsg(
-        `El archivo «${file.name}» (${formatBytes(file.size)}) supera el límite de 12 MB. Divide el documento o pega el texto.`
+        `El PDF «${file.name}» (${formatBytes(file.size)}) supera el límite de 12 MB. Divide el documento en partes más pequeñas.`
       );
       return;
     }
 
     try {
-      setBusy("Preparando archivo…");
-      if (isTextFile(file)) {
-        const text = await file.text();
-        if (!text.trim()) {
-          throw new Error(`El archivo «${file.name}» está vacío.`);
-        }
-        setUpload({
-          name: file.name,
-          mimeType: file.type || "text/plain",
-          sizeBytes: file.size,
-          text,
-          attachments: [],
-          savedFile: null,
-          styleSummary: "",
-        });
-      } else {
-        const att = await prepareAttachmentPayload(file);
-        setUpload({
-          name: file.name,
-          mimeType: att.mimeType,
-          sizeBytes: file.size,
-          text: "",
-          attachments: [att],
-          savedFile: null,
-          styleSummary: "",
-        });
-      }
+      setBusy("Leyendo PDF y preparando texto por páginas…");
+      const [att, pdfData] = await Promise.all([
+        prepareAttachmentPayload(file),
+        extractPdfText(file, 120, (p, total) => {
+          setBusy(`Extrayendo texto del PDF (pág. ${p}/${total})…`);
+        }).catch(() => ({
+          pageCount: 1,
+          fullText: "",
+          pageTexts: [],
+          scannedOrSparse: true,
+        })),
+      ]);
+
+      revokeCropUrls(theoryCropsRef.current);
+      revokeCropUrls(examCropsRef.current);
+      setTheoryCrops([]);
+      setExamCrops([]);
       setDetectedTree(null);
       setTheoryCandidates(null);
       setOfficialCandidates([]);
       setExtraCandidates([]);
+
+      setUpload({
+        file,
+        name: file.name,
+        mimeType: "application/pdf",
+        sizeBytes: file.size,
+        pageCount: pdfData.pageCount,
+        text: pdfData.fullText,
+        scannedOrSparse: pdfData.scannedOrSparse,
+        attachments: [att],
+        savedFile: null,
+        styleSummary: "",
+      });
       setStep("choose_role");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
-  };
-
-  const handleUsePastedText = () => {
-    setErrorMsg(null);
-    setStatusMsg(null);
-    const trimmed = pasteText.trim();
-    if (!trimmed) {
-      setErrorMsg("Pega algo de texto de teoría o preguntas tipo test primero.");
-      return;
-    }
-    const name = `Apuntes_${new Date().toLocaleDateString("es-ES").replace(/\//g, "-")}.txt`;
-    setUpload({
-      name,
-      mimeType: "text/plain",
-      sizeBytes: trimmed.length,
-      text: trimmed,
-      attachments: [],
-      savedFile: null,
-      styleSummary: "",
-    });
-    setPasteText("");
-    setShowPasteBox(false);
-    setDetectedTree(null);
-    setTheoryCandidates(null);
-    setOfficialCandidates([]);
-    setExtraCandidates([]);
-    setStep("choose_role");
   };
 
   const persistSourceFileIfNeeded = async (
@@ -270,10 +311,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     const chunks = current.text
       ? splitTextIntoChunks(current.text, current.name)
       : [];
-    const saved = await props.onSaveSourceFile(
+    return props.onSaveSourceFile(
       {
         name: current.name,
-        mimeType: current.mimeType,
+        mimeType: "application/pdf",
         role,
         sizeBytes: current.sizeBytes,
         chunkCount: chunks.length,
@@ -282,7 +323,128 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       },
       chunks
     );
-    return saved;
+  };
+
+  const persistKeptCrops = async (
+    crops: ReviewableFigureCrop[],
+    sourceFile: SourceFile,
+    role: "theory" | "official"
+  ): Promise<Map<string, VisualFigureMeta>> => {
+    const kept = crops.filter((c) => c.keep);
+    const idMap = new Map<string, VisualFigureMeta>();
+    if (kept.length === 0) return idMap;
+
+    const now = Date.now();
+    const records: VisualFigureRecord[] = kept.map((c) => {
+      const figId = makeId("fig");
+      const meta: VisualFigureMeta = {
+        id: figId,
+        uid,
+        subjectId: subject.id,
+        sourceFileId: sourceFile.id,
+        sourceFileName: sourceFile.name,
+        role,
+        pageNumber: c.pageNumber,
+        title: c.title.trim() || `Figura pág. ${c.pageNumber}`,
+        caption: c.caption.trim(),
+        kind: c.kind,
+        keywords: c.keywords,
+        blockId: c.blockId,
+        topicId: c.topicId || "unclassified",
+        width: c.width,
+        height: c.height,
+        mimeType: c.mimeType,
+        sizeBytes: c.blob.size,
+        createdAtMs: now,
+      };
+      idMap.set(c.tempId, meta);
+      return { ...meta, blob: c.blob };
+    });
+
+    await saveFigureRecordsBatch(records);
+    await props.onRefreshFigures();
+    return idMap;
+  };
+
+  const detectAndCropPdfFigures = async (
+    current: PreparedUpload,
+    role: "theory" | "official",
+    signal: AbortSignal,
+    treeSchema: string
+  ): Promise<ReviewableFigureCrop[]> => {
+    const scanCount = Math.min(current.pageCount, MAX_FIGURE_SCAN_PAGES);
+    setBusy(`Escaneando páginas del PDF en busca de gráficas e imágenes (0/${scanCount})…`);
+    const previews = await renderPdfPagePreviews(current.file, {
+      maxPages: MAX_FIGURE_SCAN_PAGES,
+      maxDimension: 1024,
+      quality: 0.72,
+      onProgress: (done, total) => {
+        setBusy(`Preparando páginas para detectar figuras (${done}/${total})…`);
+      },
+    });
+    if (signal.aborted) return [];
+    if (previews.length === 0) return [];
+
+    setBusy(`Detectando figuras, tablas y casos clínicos en ${previews.length} página(s)…`);
+    const res = await detectFiguresApi(
+      {
+        subjectName: subject.name,
+        role,
+        pages: previews.map((p) => ({
+          pageNumber: p.pageNumber,
+          mimeType: p.mimeType,
+          base64: p.base64,
+        })),
+        treeSchema,
+      },
+      signal
+    );
+    if (signal.aborted) return [];
+    if (!res.figures || res.figures.length === 0) return [];
+
+    setBusy(`Recortando ${res.figures.length} figura(s) detectada(s) en alta calidad…`);
+    const cropped = await cropPdfRegions(
+      current.file,
+      res.figures.map((f) => ({
+        pageNumber: f.pageNumber,
+        box2d: f.box2d,
+        title: f.title,
+        caption: f.caption,
+        kind: f.kind,
+        keywords: f.keywords,
+        questionHint: f.questionHint,
+      }))
+    );
+
+    const blockSet = new Set(blocks.map((b) => b.id));
+    const topicMap = new Map(topics.map((t) => [t.id, t]));
+
+    return cropped.map((c, idx) => {
+      const apiMeta = res.figures[idx];
+      let blockId = apiMeta?.blockId && blockSet.has(apiMeta.blockId) ? apiMeta.blockId : "";
+      let topicId = "unclassified";
+      if (apiMeta?.topicId && topicMap.has(apiMeta.topicId)) {
+        topicId = apiMeta.topicId;
+        blockId = topicMap.get(topicId)!.blockId;
+      }
+      return {
+        tempId: makeId("tmpfig"),
+        keep: true,
+        pageNumber: c.pageNumber,
+        title: c.title,
+        caption: c.caption,
+        kind: c.kind,
+        keywords: c.keywords,
+        blockId,
+        topicId,
+        questionHint: c.questionHint,
+        blob: c.blob,
+        previewUrl: c.previewUrl,
+        width: c.width,
+        height: c.height,
+        mimeType: c.mimeType,
+      };
+    });
   };
 
   const loadTheoryChunksText = async (maxChunks = 6): Promise<{
@@ -357,13 +519,15 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   };
 
   // =========================================================================
-  // FLUJO 1: TEORÍA
+  // FLUJO 1: TEORÍA (Bloques + Figuras recortadas del PDF)
   // =========================================================================
 
   const handleChooseTheory = () => {
     setErrorMsg(null);
     setStatusMsg(null);
     setDetectedTree(null);
+    revokeCropUrls(theoryCropsRef.current);
+    setTheoryCrops([]);
     setTheoryCandidates(null);
     setStep("theory");
   };
@@ -375,35 +539,103 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     setCanRetry(false);
     lastRetryRef.current = () => handleDetectTheoryBlocks();
     const controller = startRequest();
+
     try {
       setBusy("Detectando bloques y temas de teoría…");
-      const res = await detectStructureApi(
+      const useTextOnlyForStruct = !upload.scannedOrSparse && upload.text.length > 300;
+      const structPromise = detectStructureApi(
         {
           subjectName: subject.name,
           text: upload.text,
-          attachments: upload.attachments,
+          attachments: useTextOnlyForStruct ? [] : upload.attachments,
         },
         controller.signal
       );
-      if (!res.blocks || res.blocks.length === 0) {
+
+      let figCrops: ReviewableFigureCrop[] = [];
+      let figWarning = "";
+      if (scanTheoryFigures) {
+        try {
+          figCrops = await detectAndCropPdfFigures(
+            upload,
+            "theory",
+            controller.signal,
+            buildTreeSchemaText(blocks, topics)
+          );
+        } catch (err) {
+          if (isAbortedError(err)) throw err;
+          figWarning = "No se pudieron detectar las imágenes en esta pasada, pero los bloques sí se analizaron.";
+        }
+      }
+
+      setBusy("Consolidando bloques y temas…");
+      const res = await structPromise;
+
+      if ((!res.blocks || res.blocks.length === 0) && figCrops.length === 0) {
         setErrorMsg(
-          "No se detectaron bloques claros en este archivo. Puedes guardarlo directamente como teoría."
+          "No se detectaron bloques ni figuras claras en este PDF. Puedes guardarlo directamente como teoría."
         );
         return;
       }
+
       lastRetryRef.current = null;
       setDetectedTree(
-        res.blocks.map((b) => ({
+        (res.blocks || []).map((b) => ({
           ...b,
           keep: true,
           topics: (b.topics || []).map((t) => ({ ...t, keep: true })),
         }))
       );
-      if (res.cached) {
-        setStatusMsg("Bloques recuperados al instante desde caché.");
-      } else if (res.batchCount && res.batchCount > 1) {
+      revokeCropUrls(theoryCropsRef.current);
+      setTheoryCrops(figCrops);
+
+      const notes: string[] = [];
+      if (res.cached) notes.push("Bloques recuperados desde caché.");
+      if (figCrops.length > 0) {
+        notes.push(
+          `${figCrops.length} figura(s) recortada(s) listas para revisar y guardar en tu biblioteca.`
+        );
+      } else if (scanTheoryFigures && !figWarning) {
+        notes.push("No se detectaron gráficas ni imágenes académicas en las primeras páginas.");
+      }
+      if (figWarning) notes.push(figWarning);
+      if (notes.length > 0) setStatusMsg(notes.join(" "));
+    } catch (err) {
+      if (isAbortedError(err)) return;
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setCanRetry(true);
+    } finally {
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+        setBusy(null);
+      }
+    }
+  };
+
+  const handleScanTheoryFiguresOnly = async () => {
+    if (!upload) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setCanRetry(false);
+    lastRetryRef.current = () => handleScanTheoryFiguresOnly();
+    const controller = startRequest();
+    try {
+      const crops = await detectAndCropPdfFigures(
+        upload,
+        "theory",
+        controller.signal,
+        buildTreeSchemaText(blocks, topics)
+      );
+      revokeCropUrls(theoryCropsRef.current);
+      setTheoryCrops(crops);
+      lastRetryRef.current = null;
+      if (crops.length === 0) {
         setStatusMsg(
-          `Estructura detectada más rápido procesando ${res.batchCount} lotes en paralelo.`
+          "No se detectaron gráficas, tablas ni imágenes académicas relevantes en este PDF."
+        );
+      } else {
+        setStatusMsg(
+          `Se detectaron ${crops.length} figura(s). Desmarca las que no quieras guardar.`
         );
       }
     } catch (err) {
@@ -423,16 +655,28 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      setBusy("Guardando teoría…");
+      setBusy("Guardando teoría y figuras seleccionadas…");
       const saved = await persistSourceFileIfNeeded(upload, "theory");
+      const savedMap = await persistKeptCrops(theoryCrops, saved, "theory");
       setUpload({ ...upload, savedFile: saved });
-      setStatusMsg(
+      revokeCropUrls(theoryCropsRef.current);
+      setTheoryCrops([]);
+      const msgParts: string[] = [];
+      msgParts.push(
         saved.chunkCount > 0
           ? `Teoría guardada (${saved.chunkCount} fragmento${
               saved.chunkCount === 1 ? "" : "s"
-            } de texto listo para generar preguntas).`
-          : `Archivo «${saved.name}» registrado en la asignatura.`
+            } de texto)`
+          : `Archivo «${saved.name}» registrado`
       );
+      if (savedMap.size > 0) {
+        msgParts.push(
+          `${savedMap.size} figura${savedMap.size === 1 ? "" : "s"} añadida${
+            savedMap.size === 1 ? "" : "s"
+          } a tu biblioteca visual`
+        );
+      }
+      setStatusMsg(`${msgParts.join(" · ")}.`);
       setStep("theory_done");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -442,10 +686,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   };
 
   const handleSaveDetectedAndTheory = async () => {
-    if (!upload || !detectedTree) return;
+    if (!upload) return;
     setErrorMsg(null);
     setStatusMsg(null);
-    const kept = detectedTree
+    const keptBlocks = (detectedTree || [])
       .filter((b) => b.keep && b.name.trim())
       .map((b, idx) => ({
         data: {
@@ -460,25 +704,56 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       }));
 
     try {
-      setBusy("Guardando bloques, temas y teoría…");
+      setBusy("Guardando bloques, temas, teoría y figuras…");
       const [treeRes, savedFile] = await Promise.all([
-        kept.length > 0
-          ? props.onApplyDetectedTree(kept)
+        keptBlocks.length > 0
+          ? props.onApplyDetectedTree(keptBlocks)
           : Promise.resolve({ blocks, topics }),
         persistSourceFileIfNeeded(upload, "theory"),
       ]);
+      const savedMap = await persistKeptCrops(theoryCrops, savedFile, "theory");
+      revokeCropUrls(theoryCropsRef.current);
+      setTheoryCrops([]);
       setUpload({ ...upload, savedFile });
       setDetectedTree(null);
       setStatusMsg(
-        `Guardados ${kept.length} bloque${kept.length === 1 ? "" : "s"} (${treeRes.topics.length} temas en total) y tu archivo de teoría «${savedFile.name}».`
+        `Guardados ${keptBlocks.length} bloque(s) (${treeRes.topics.length} temas en total), teoría «${savedFile.name}»${
+          savedMap.size > 0
+            ? ` y ${savedMap.size} figura(s) en tu biblioteca visual`
+            : ""
+        }.`
       );
-      props.onNotify("Bloques y teoría guardados.", "ok");
+      props.onNotify("Bloques, teoría y biblioteca visual guardados.", "ok");
       setStep("theory_done");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
+  };
+
+  const buildFigureLookupList = (): FigureLookupEntry[] => {
+    const savedEntries: FigureLookupEntry[] = figures.map((f) => ({
+      id: f.id,
+      title: f.title,
+      caption: f.caption,
+      kind: f.kind,
+      role: f.role,
+      pageNumber: f.pageNumber,
+      sourceFileName: f.sourceFileName,
+    }));
+    const tempEntries: FigureLookupEntry[] = examCrops
+      .filter((c) => c.keep)
+      .map((c) => ({
+        id: c.tempId,
+        title: c.title,
+        caption: c.caption,
+        kind: c.kind,
+        role: "official" as const,
+        pageNumber: c.pageNumber,
+        sourceFileName: upload?.name,
+      }));
+    return [...tempEntries, ...savedEntries];
   };
 
   const handleGenerateFromCurrentTheory = async () => {
@@ -497,17 +772,18 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         .map((q) => `- [${q.concept}] ${q.prompt.slice(0, 80)}`)
         .join("\n");
       const treeSchema = buildTreeSchemaText(blocks, topics);
+      const figureCatalog = buildFigureCatalogText(figures);
 
       const textBatches =
-        upload.attachments.length === 0
+        !upload.scannedOrSparse && upload.text.length > 300
           ? splitTextForParallelGeneration(upload.text, 3)
-          : [upload.text];
+          : [];
 
       let rawCombined: unknown[] = [];
       let partialFailures = 0;
 
       if (textBatches.length <= 1) {
-        setBusy("Generando preguntas a partir de esta teoría…");
+        setBusy("Generando preguntas (con gráficas y figuras de teoría)…");
         const res = await generateQuestionsApi(
           {
             subjectName: subject.name,
@@ -518,9 +794,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             difficulty: savedOfficialStyle ? "mimic" : "exam",
             styleSummary: savedOfficialStyle,
             treeSchema,
-            chunksText: textBatches[0] || "",
+            chunksText: textBatches[0] || upload.text,
             avoidList,
-            attachments: upload.attachments,
+            figureCatalog,
+            attachments: textBatches.length === 0 ? upload.attachments : [],
           },
           controller.signal
         );
@@ -547,6 +824,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 treeSchema,
                 chunksText: batchText,
                 avoidList,
+                figureCatalog,
               },
               controller.signal
             ),
@@ -573,7 +851,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         questions,
         "variant",
         "",
-        "unclassified"
+        "unclassified",
+        buildFigureLookupList()
       );
 
       if (candidates.length === 0) {
@@ -590,14 +869,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         partialFailures > 0
           ? [
               ...warnings,
-              `Se omitieron ${partialFailures} lote(s) por fallo temporal; puedes volver a generar más después.`,
+              `Se omitieron ${partialFailures} lote(s) por fallo temporal; puedes generar más después.`,
             ]
           : warnings
       );
       setStatusMsg(
-        textBatches.length > 1
-          ? `${candidates.length} pregunta(s) creadas en paralelo (${textBatches.length} lotes).`
-          : `${candidates.length} pregunta(s) creadas a partir de tu teoría.`
+        `${candidates.length} pregunta(s) creadas a partir de tu teoría${
+          textBatches.length > 1 ? ` en ${textBatches.length} lotes paralelos` : ""
+        }.`
       );
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -624,7 +903,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       if (controller.signal.aborted) return;
       if (!chunksText) {
         throw new Error(
-          "Aún no hay apuntes de teoría con texto guardado. Sube un archivo de teoría primero."
+          "Aún no hay apuntes de teoría con texto guardado. Sube un PDF de teoría primero."
         );
       }
       const savedOfficialStyle =
@@ -635,8 +914,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         .map((q) => `- [${q.concept}] ${q.prompt.slice(0, 80)}`)
         .join("\n");
       const treeSchema = buildTreeSchemaText(blocks, topics);
+      const figureCatalog = buildFigureCatalogText(figures);
 
-      // Si hay varios fragmentos extensos, repartir en 2-3 lotes paralelos para reducir latencia
       const shouldParallelize =
         pickedChunks.length >= 2 && chunksText.length > 10000;
       let rawCombined: unknown[] = [];
@@ -644,7 +923,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       let partialFailures = 0;
 
       if (!shouldParallelize) {
-        setBusy("Generando preguntas desde tus bloques de teoría…");
+        setBusy("Generando preguntas desde tus bloques y biblioteca visual…");
         const res = await generateQuestionsApi(
           {
             subjectName: subject.name,
@@ -657,6 +936,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             treeSchema,
             chunksText,
             avoidList,
+            figureCatalog,
           },
           controller.signal
         );
@@ -696,6 +976,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 treeSchema,
                 chunksText: batchText,
                 avoidList,
+                figureCatalog,
               },
               controller.signal
             ),
@@ -721,7 +1002,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         questions,
         "variant",
         "",
-        "unclassified"
+        "unclassified",
+        buildFigureLookupList()
       );
 
       if (candidates.length === 0) {
@@ -776,7 +1058,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   };
 
   // =========================================================================
-  // FLUJO 2: PREGUNTAS TIPO TEST (Una sola llamada IA: extraer + estilo)
+  // FLUJO 2: PREGUNTAS TIPO TEST (Recortes del examen + Emparejar teoría)
   // =========================================================================
 
   const handleChooseOfficialExam = async () => {
@@ -788,11 +1070,46 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     setOfficialCandidates([]);
     setExtraCandidates([]);
     setOfficialWarnings([]);
+    revokeCropUrls(examCropsRef.current);
+    setExamCrops([]);
     lastRetryRef.current = () => handleChooseOfficialExam();
     const controller = startRequest();
 
     try {
-      setBusy("Analizando preguntas y clasificándolas por tus bloques de teoría…");
+      const treeSchema = buildTreeSchemaText(blocks, topics);
+      let detectedExamCrops: ReviewableFigureCrop[] = [];
+      let figWarning = "";
+
+      try {
+        detectedExamCrops = await detectAndCropPdfFigures(
+          upload,
+          "official",
+          controller.signal,
+          treeSchema
+        );
+      } catch (err) {
+        if (isAbortedError(err)) throw err;
+        figWarning =
+          "No se pudieron recortar las imágenes del examen en esta pasada; se ha continuado analizando las preguntas.";
+      }
+      if (controller.signal.aborted) return;
+
+      setExamCrops(detectedExamCrops);
+
+      const examFiguresCatalog = detectedExamCrops
+        .map(
+          (c) =>
+            `- figureId="${c.tempId}" | tipo="${c.kind}" | título="${c.title}" | pág=${c.pageNumber}${
+              c.questionHint ? ` | pista="${c.questionHint}"` : ""
+            }${c.caption ? ` | desc="${c.caption.slice(0, 110)}"` : ""}`
+        )
+        .join("\n");
+
+      const theoryFigureCatalog = buildFigureCatalogText(figures);
+
+      setBusy(
+        "Analizando preguntas, vinculando imágenes de examen/teoría y clasificando por bloques…"
+      );
       const avoidList = questions
         .slice(-30)
         .map((q) => `- [${q.concept}] ${q.prompt.slice(0, 80)}`)
@@ -807,21 +1124,43 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           types: ["single", "tf", "multi"],
           difficulty: "exam",
           includeStyleSummary: true,
-          treeSchema: buildTreeSchemaText(blocks, topics),
+          treeSchema,
           chunksText: upload.text,
           avoidList,
+          figureCatalog: theoryFigureCatalog,
+          examFiguresCatalog,
           attachments: upload.attachments,
         },
         controller.signal
       );
 
       const extractedStyle = String(extractRes.styleSummary || "").trim();
-
       const savedFile = await persistSourceFileIfNeeded(
         upload,
         "official",
         extractedStyle
       );
+
+      const lookup: FigureLookupEntry[] = [
+        ...detectedExamCrops.map((c) => ({
+          id: c.tempId,
+          title: c.title,
+          caption: c.caption,
+          kind: c.kind,
+          role: "official" as const,
+          pageNumber: c.pageNumber,
+          sourceFileName: upload.name,
+        })),
+        ...figures.map((f) => ({
+          id: f.id,
+          title: f.title,
+          caption: f.caption,
+          kind: f.kind,
+          role: f.role,
+          pageNumber: f.pageNumber,
+          sourceFileName: f.sourceFileName,
+        })),
+      ];
 
       const { candidates, warnings } = validateAiQuestions(
         extractRes.questions,
@@ -830,7 +1169,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         questions,
         "official",
         "",
-        "unclassified"
+        "unclassified",
+        lookup
       );
 
       setUpload({
@@ -841,7 +1181,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
       if (candidates.length === 0) {
         setErrorMsg(
-          `No se encontraron preguntas tipo test claras en este archivo. ${warnings.join(
+          `No se encontraron preguntas tipo test claras en este PDF. ${warnings.join(
             " · "
           )}`
         );
@@ -857,7 +1197,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
       lastRetryRef.current = null;
       setOfficialCandidates(candidates);
-      setOfficialWarnings(warnings);
+      setOfficialWarnings(figWarning ? [figWarning, ...warnings] : warnings);
       setStep("official_choice");
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -879,7 +1219,9 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     lastRetryRef.current = () => handleAddExtraAiQuestions();
     const controller = startRequest();
     try {
-      setBusy("Generando preguntas extra con IA basadas en tu teoría y examen…");
+      setBusy(
+        "Generando preguntas extra con IA (con gráficas/tablas y figuras de teoría)…"
+      );
       const { chunksText: theoryText } = await loadTheoryChunksText(5);
       if (controller.signal.aborted) return;
       const combinedContext = [
@@ -906,6 +1248,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           treeSchema: buildTreeSchemaText(blocks, topics),
           chunksText: combinedContext,
           avoidList,
+          figureCatalog: buildFigureCatalogText(figures),
           attachments: upload.attachments,
         },
         controller.signal
@@ -918,7 +1261,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         [...questions, ...officialCandidates],
         "variant",
         "",
-        "unclassified"
+        "unclassified",
+        buildFigureLookupList()
       );
 
       if (candidates.length === 0) {
@@ -949,10 +1293,40 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   };
 
   // =========================================================================
-  // Guardado de preguntas candidatas (oficiales, extras o de teoría)
+  // Guardado de preguntas candidatas (remapeando IDs temporales de recortes)
   // =========================================================================
 
-  const toQuestionDocs = (list: CandidateQuestion[]): QuestionDoc[] =>
+  const remapVisualRef = (
+    visualText: string,
+    tempToSavedMap: Map<string, VisualFigureMeta>
+  ): string => {
+    const parsed = parseVisualText(visualText);
+    if (parsed.mode !== "structured" || parsed.spec.type !== "figure") {
+      return visualText.trim();
+    }
+    const saved = tempToSavedMap.get(parsed.spec.figureId);
+    if (saved) {
+      return serializeVisualSpec({
+        type: "figure",
+        figureId: saved.id,
+        title: saved.title,
+        ...(saved.caption ? { caption: saved.caption } : {}),
+        kind: saved.kind,
+        role: saved.role,
+        pageNumber: saved.pageNumber,
+        sourceFileName: saved.sourceFileName,
+      });
+    }
+    // Si el recorte temporal fue desmarcado, no guardar una referencia rota
+    const figId = parsed.spec.figureId;
+    const wasTempUnkept = examCrops.some((c) => c.tempId === figId && !c.keep);
+    return wasTempUnkept ? "" : visualText.trim();
+  };
+
+  const toQuestionDocs = (
+    list: CandidateQuestion[],
+    tempToSavedMap: Map<string, VisualFigureMeta>
+  ): QuestionDoc[] =>
     list
       .filter((it) => it.selected)
       .map((c) => ({
@@ -968,7 +1342,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         sourceSection: c.sourceSection,
         sourceQuote: c.sourceQuote,
         prompt: c.prompt.trim(),
-        visualText: c.visualText.trim(),
+        visualText: remapVisualRef(c.visualText, tempToSavedMap),
         options: c.options.map((o) => o.trim()).filter(Boolean),
         correctIndices: c.correctIndices,
         explanation: c.explanation.trim(),
@@ -983,23 +1357,37 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   const saveCandidatesList = async (
     list: CandidateQuestion[],
     goToQuiz: boolean,
-    clearAfter: () => void
+    clearAfter: () => void,
+    saveExamCropsNow = false
   ) => {
-    const docs = toQuestionDocs(list);
-    if (docs.length === 0) {
+    const selected = list.filter((it) => it.selected);
+    if (selected.length === 0) {
       props.onNotify("Marca al menos una pregunta para guardar.", "warn");
       return;
     }
     setErrorMsg(null);
     try {
-      setBusy("Guardando preguntas en tu banco…");
+      setBusy("Guardando preguntas y figuras vinculadas…");
+      let tempToSaved = new Map<string, VisualFigureMeta>();
+      if (saveExamCropsNow && upload?.savedFile && examCrops.some((c) => c.keep)) {
+        tempToSaved = await persistKeptCrops(
+          examCrops,
+          upload.savedFile,
+          "official"
+        );
+      }
+      const docs = toQuestionDocs(list, tempToSaved);
       await props.onSaveQuestions(docs);
       clearAfter();
       if (goToQuiz && props.onGoToQuiz) {
         props.onGoToQuiz();
       } else {
         setStatusMsg(
-          `${docs.length} pregunta(s) guardadas en tu banco. Ya puedes empezar a hacer test.`
+          `${docs.length} pregunta(s) guardadas en tu banco${
+            tempToSaved.size > 0
+              ? ` junto a ${tempToSaved.size} imagen(es) recortada(s)`
+              : ""
+          }. Ya puedes empezar a hacer test.`
         );
       }
     } catch (err) {
@@ -1045,8 +1433,50 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     );
   };
 
+  const linkableFigures = useMemo(() => {
+    const examOpts = examCrops
+      .filter((c) => c.keep)
+      .map((c) => ({
+        id: c.tempId,
+        label: `[Examen p.${c.pageNumber}] ${c.title}`,
+        spec: {
+          type: "figure" as const,
+          figureId: c.tempId,
+          title: c.title,
+          caption: c.caption,
+          kind: c.kind,
+          role: "official" as const,
+          pageNumber: c.pageNumber,
+          sourceFileName: upload?.name,
+        },
+      }));
+    const savedOpts = figures.map((f) => ({
+      id: f.id,
+      label: `[${f.role === "theory" ? "Teoría" : "Examen"} p.${f.pageNumber}] ${f.title}`,
+      spec: {
+        type: "figure" as const,
+        figureId: f.id,
+        title: f.title,
+        caption: f.caption,
+        kind: f.kind,
+        role: f.role,
+        pageNumber: f.pageNumber,
+        sourceFileName: f.sourceFileName,
+      },
+    }));
+    return [...examOpts, ...savedOpts];
+  }, [examCrops, figures, upload?.name]);
+
   const renderCandidateCard = (it: CandidateQuestion) => {
     const isExtra = it.origin !== "official";
+    const parsedVis = parseVisualText(it.visualText);
+    const currentFigId =
+      parsedVis.mode === "structured" && parsedVis.spec.type === "figure"
+        ? parsedVis.spec.figureId
+        : parsedVis.mode === "structured"
+          ? "__generated__"
+          : "";
+
     return (
       <div
         key={it.tempId}
@@ -1134,7 +1564,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
         {it.duplicateReason && (
           <p className="mt-2 text-xs font-medium text-[var(--accent-amber)]">
-            Posible duplicado: {it.duplicateReason}
+            Duplicado exacto: {it.duplicateReason}
           </p>
         )}
 
@@ -1146,6 +1576,51 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           }
           className="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--surface2)] p-2 text-xs sm:text-sm"
         />
+
+        {it.visualText && (
+          <QuestionVisual
+            visualText={it.visualText}
+            previewUrlMap={previewUrlMap}
+            compact
+          />
+        )}
+
+        {(linkableFigures.length > 0 || it.visualText) && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-semibold text-[var(--text-muted)]">
+              Apoyo visual:
+            </span>
+            <select
+              value={currentFigId}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === "__generated__") return;
+                if (!val) {
+                  updateCandidate(it.tempId, (q) => ({ ...q, visualText: "" }));
+                  return;
+                }
+                const picked = linkableFigures.find((lf) => lf.id === val);
+                if (picked) {
+                  updateCandidate(it.tempId, (q) => ({
+                    ...q,
+                    visualText: serializeVisualSpec(picked.spec),
+                  }));
+                }
+              }}
+              className="min-h-[28px] max-w-full flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-[11px]"
+            >
+              <option value="">Sin imagen ni gráfica</option>
+              {currentFigId === "__generated__" && (
+                <option value="__generated__">Gráfica / tabla generada por IA</option>
+              )}
+              {linkableFigures.map((lf) => (
+                <option key={lf.id} value={lf.id}>
+                  {lf.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {it.options.map((opt, oi) => (
@@ -1181,10 +1656,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   );
   const selectedOfficialCount = officialCandidates.filter((q) => q.selected).length;
   const selectedExtraCount = extraCandidates.filter((q) => q.selected).length;
+  const selectedTheoryCropCount = theoryCrops.filter((c) => c.keep).length;
 
   return (
     <div className="space-y-6">
-      {/* Ventana principal de subida y flujo guiado */}
+      {/* Ventana principal de subida exclusiva PDF y flujo guiado */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -1193,7 +1669,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 type="button"
                 onClick={resetFlow}
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                aria-label="Volver a subir archivo"
+                aria-label="Volver a subir PDF"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
@@ -1201,11 +1677,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             <div>
               <h2 className="text-base font-bold sm:text-lg">
                 {step === "upload"
-                  ? "Subir archivos"
+                  ? "Subir archivos PDF"
                   : step === "choose_role"
-                    ? "¿Qué contiene este archivo?"
+                    ? "¿Qué contiene este PDF?"
                     : step === "theory"
-                      ? "Archivo de teoría"
+                      ? "PDF de teoría"
                       : step === "theory_done"
                         ? "Teoría guardada"
                         : step === "official_choice"
@@ -1214,7 +1690,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               </h2>
               {step === "upload" && (
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Arrastra o selecciona un archivo y te guiaremos según sea teoría o preguntas tipo test.
+                  Arrastra o elige un archivo PDF. Extraemos automáticamente su
+                  texto y sus gráficas, tablas o casos clínicos.
                 </p>
               )}
             </div>
@@ -1231,7 +1708,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           )}
         </div>
 
-        {/* PASO 1: Ventana principal para subir o arrastrar */}
+        {/* PASO 1: Subida exclusiva PDF */}
         {step === "upload" && (
           <div className="mt-5 space-y-4">
             <div
@@ -1256,18 +1733,18 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 <Upload className="h-7 w-7" />
               </div>
               <p className="mt-4 text-base font-bold">
-                Arrastra tu archivo aquí
+                Arrastra tu PDF aquí
               </p>
               <p className="mt-1 text-sm text-[var(--text-muted)]">
-                o pulsa para elegir desde tu dispositivo
+                o pulsa para seleccionarlo desde tu dispositivo
               </p>
               <p className="mt-3 text-xs text-[var(--text-muted)]">
-                PDF, imágenes (PNG/JPG/WEBP), TXT, MD o CSV · Máx. 12 MB
+                Solo archivos PDF · Máx. 12 MB
               </p>
               <input
                 ref={inputRef}
                 type="file"
-                accept=".pdf,.txt,.md,.csv,image/*"
+                accept=".pdf,application/pdf"
                 className="hidden"
                 onChange={(e) => {
                   void handleIncomingFile(e.target.files?.[0] || null);
@@ -1276,17 +1753,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setShowPasteBox((v) => !v)}
-                className="text-xs font-semibold text-[var(--accent-cyan)] hover:underline"
-              >
-                {showPasteBox
-                  ? "Ocultar cuadro de texto"
-                  : "¿Prefieres pegar texto directamente?"}
-              </button>
-              {hasSavedTheoryChunks && (
+            {hasSavedTheoryChunks && (
+              <div className="flex justify-end">
                 <button
                   type="button"
                   disabled={Boolean(busy)}
@@ -1296,33 +1764,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   <Sparkles className="h-3.5 w-3.5 text-[var(--accent-cyan)]" />
                   <span>Generar preguntas desde mi teoría guardada</span>
                 </button>
-              )}
-            </div>
-
-            {showPasteBox && (
-              <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-4">
-                <textarea
-                  rows={5}
-                  value={pasteText}
-                  onChange={(e) => setPasteText(e.target.value)}
-                  placeholder="Pega aquí los apuntes de teoría o las preguntas tipo test…"
-                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-sm outline-none focus:border-[var(--primary)]"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={handleUsePastedText}
-                    className="min-h-[40px] rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)]"
-                  >
-                    Continuar con este texto
-                  </button>
-                </div>
               </div>
             )}
           </div>
         )}
 
-        {/* Archivo activo (cabecera compacta en pasos 2..4) */}
+        {/* Archivo PDF activo */}
         {step !== "upload" && upload && (
           <div className="mt-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5">
@@ -1330,7 +1777,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 <FileText className="h-4 w-4 shrink-0 text-[var(--accent-cyan)]" />
                 <span className="truncate text-sm font-semibold">{upload.name}</span>
                 <span className="shrink-0 font-mono text-xs text-[var(--text-muted)] tabular-nums">
-                  {formatBytes(upload.sizeBytes)}
+                  {formatBytes(upload.sizeBytes)} · {upload.pageCount} pág.
                 </span>
               </div>
               <button
@@ -1338,18 +1785,23 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 onClick={resetFlow}
                 className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)]"
               >
-                {busy ? "Cancelar y cambiar" : "Cambiar archivo"}
+                {busy ? "Cancelar y cambiar" : "Cambiar PDF"}
               </button>
             </div>
-            {upload.mimeType === "application/pdf" && upload.sizeBytes > 5 * 1024 * 1024 && (
+            {upload.sizeBytes > 5 * 1024 * 1024 && (
               <p className="text-xs text-[var(--accent-amber)]">
-                Este PDF pesa más de 5 MB: en conexión móvil puede tardar un poco más en subirse y analizarse.
+                Este PDF pesa más de 5 MB: en conexión móvil puede tardar un poco más en analizarse.
+              </p>
+            )}
+            {upload.scannedOrSparse && (
+              <p className="text-xs text-[var(--accent-amber)]">
+                Este PDF parece escaneado o con poco texto seleccionable; se enviará completo a la IA para su lectura visual.
               </p>
             )}
           </div>
         )}
 
-        {/* PASO 2: Preguntar entre Teoría o Preguntas tipo test */}
+        {/* PASO 2: Elegir rol del PDF */}
         {step === "choose_role" && upload && (
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <button
@@ -1363,7 +1815,9 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               </div>
               <h3 className="mt-3.5 text-base font-bold">Es teoría / apuntes</h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                Detecta los bloques y temas del temario automáticamente y guarda la teoría como base para generar preguntas.
+                Detecta los bloques y temas, guarda el texto y recorta sus
+                gráficas, tablas o casos clínicos en tu biblioteca visual para
+                reutilizarlos en exámenes.
               </p>
             </button>
 
@@ -1380,115 +1834,176 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 Son preguntas tipo test
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                Analiza el archivo, divide las preguntas por tus bloques de teoría y elige si guardar solo las oficiales o añadir extra con IA.
+                Extrae las preguntas oficiales, recorta sus imágenes propias,
+                las vincula con figuras de tu teoría y añade gráficas con IA si
+                quieres preguntas extra.
               </p>
             </button>
           </div>
         )}
 
-        {/* PASO 3A: Teoría -> Detectar bloques y guardar la teoría */}
+        {/* PASO 3A: Teoría -> Bloques + Figuras */}
         {step === "theory" && upload && (
           <div className="mt-5 space-y-4">
             {!detectedTree ? (
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => void handleDetectTheoryBlocks()}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-5 text-sm font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50 sm:flex-none"
-                >
-                  <Layers className="h-4 w-4" />
-                  <span>Detectar bloques y guardar teoría</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(busy)}
-                  onClick={() => void handleSaveTheoryOnly()}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-sm font-semibold hover:border-[var(--accent-cyan)] disabled:opacity-50"
-                >
-                  <span>Guardar teoría sin detectar bloques</span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface2)] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold">
-                    Bloques y temas detectados ({detectedTree.filter((b) => b.keep).length})
-                  </h3>
-                  <span className="text-xs text-[var(--text-muted)]">
-                    Desmarca o edita los que no quieras guardar.
+              <div className="space-y-3">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-xs sm:text-sm">
+                  <input
+                    type="checkbox"
+                    checked={scanTheoryFigures}
+                    onChange={(e) => setScanTheoryFigures(e.target.checked)}
+                  />
+                  <span>
+                    Detectar y guardar también gráficas, tablas e imágenes del
+                    PDF en mi biblioteca visual (primeras {Math.min(upload.pageCount, MAX_FIGURE_SCAN_PAGES)} pág.)
                   </span>
-                </div>
-                <div className="max-h-[420px] space-y-2.5 overflow-y-auto pr-1">
-                  {detectedTree.map((b, bi) => (
-                    <div
-                      key={bi}
-                      className={`rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 ${
-                        b.keep ? "" : "opacity-50"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={b.keep}
-                          onChange={(e) => {
-                            const next = [...detectedTree];
-                            next[bi] = { ...b, keep: e.target.checked };
-                            setDetectedTree(next);
-                          }}
-                        />
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: b.colorHex || "#38BDF8" }}
-                        />
-                        <input
-                          type="text"
-                          value={b.name}
-                          onChange={(e) => {
-                            const next = [...detectedTree];
-                            next[bi] = { ...b, name: e.target.value };
-                            setDetectedTree(next);
-                          }}
-                          className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm font-semibold"
-                        />
-                      </div>
-                      <div className="mt-2 space-y-1.5 pl-6">
-                        {b.topics.map((t, ti) => (
-                          <div key={ti} className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={t.keep}
-                              onChange={(e) => {
-                                const next = [...detectedTree];
-                                const nextT = [...b.topics];
-                                nextT[ti] = { ...t, keep: e.target.checked };
-                                next[bi] = { ...b, topics: nextT };
-                                setDetectedTree(next);
-                              }}
-                            />
-                            <input
-                              type="text"
-                              value={t.name}
-                              onChange={(e) => {
-                                const next = [...detectedTree];
-                                const nextT = [...b.topics];
-                                nextT[ti] = { ...t, name: e.target.value };
-                                next[bi] = { ...b, topics: nextT };
-                                setDetectedTree(next);
-                              }}
-                              className="min-h-[32px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                </label>
+
+                <div className="flex flex-wrap gap-3">
                   <button
                     type="button"
                     disabled={Boolean(busy)}
-                    onClick={() => setDetectedTree(null)}
+                    onClick={() => void handleDetectTheoryBlocks()}
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-5 text-sm font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50 sm:flex-none"
+                  >
+                    <Layers className="h-4 w-4" />
+                    <span>
+                      {scanTheoryFigures
+                        ? "Detectar bloques, figuras y guardar"
+                        : "Detectar bloques y guardar teoría"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void handleSaveTheoryOnly()}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-sm font-semibold hover:border-[var(--accent-cyan)] disabled:opacity-50"
+                  >
+                    <span>
+                      Guardar teoría{selectedTheoryCropCount > 0 ? ` y figuras (${selectedTheoryCropCount})` : ""} sin detectar bloques
+                    </span>
+                  </button>
+                  {theoryCrops.length === 0 && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => void handleScanTheoryFiguresOnly()}
+                      className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold hover:border-[var(--primary)] disabled:opacity-50"
+                    >
+                      <span>Solo detectar figuras</span>
+                    </button>
+                  )}
+                </div>
+
+                {theoryCrops.length > 0 && (
+                  <FigureCropReviewGrid
+                    crops={theoryCrops}
+                    blocks={blocks}
+                    heading="Figuras detectadas en teoría"
+                    subtitle="Se guardarán en tu biblioteca para vincularlas automáticamente con exámenes futuros."
+                    onChange={setTheoryCrops}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {detectedTree.length > 0 && (
+                  <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface2)] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold">
+                        Bloques y temas detectados ({detectedTree.filter((b) => b.keep).length})
+                      </h3>
+                      <span className="text-xs text-[var(--text-muted)]">
+                        Desmarca o edita los que no quieras guardar.
+                      </span>
+                    </div>
+                    <div className="max-h-[380px] space-y-2.5 overflow-y-auto pr-1">
+                      {detectedTree.map((b, bi) => (
+                        <div
+                          key={bi}
+                          className={`rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 ${
+                            b.keep ? "" : "opacity-50"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={b.keep}
+                              onChange={(e) => {
+                                const next = [...detectedTree];
+                                next[bi] = { ...b, keep: e.target.checked };
+                                setDetectedTree(next);
+                              }}
+                            />
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: b.colorHex || "#38BDF8" }}
+                            />
+                            <input
+                              type="text"
+                              value={b.name}
+                              onChange={(e) => {
+                                const next = [...detectedTree];
+                                next[bi] = { ...b, name: e.target.value };
+                                setDetectedTree(next);
+                              }}
+                              className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm font-semibold"
+                            />
+                          </div>
+                          <div className="mt-2 space-y-1.5 pl-6">
+                            {b.topics.map((t, ti) => (
+                              <div key={ti} className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={t.keep}
+                                  onChange={(e) => {
+                                    const next = [...detectedTree];
+                                    const nextT = [...b.topics];
+                                    nextT[ti] = { ...t, keep: e.target.checked };
+                                    next[bi] = { ...b, topics: nextT };
+                                    setDetectedTree(next);
+                                  }}
+                                />
+                                <input
+                                  type="text"
+                                  value={t.name}
+                                  onChange={(e) => {
+                                    const next = [...detectedTree];
+                                    const nextT = [...b.topics];
+                                    nextT[ti] = { ...t, name: e.target.value };
+                                    next[bi] = { ...b, topics: nextT };
+                                    setDetectedTree(next);
+                                  }}
+                                  className="min-h-[32px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {theoryCrops.length > 0 && (
+                  <FigureCropReviewGrid
+                    crops={theoryCrops}
+                    blocks={blocks}
+                    heading="Figuras detectadas en teoría"
+                    subtitle="Desmarca portadas o iconos y edita el título para mejorar la vinculación con tus exámenes."
+                    onChange={setTheoryCrops}
+                  />
+                )}
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => {
+                      setDetectedTree(null);
+                      revokeCropUrls(theoryCropsRef.current);
+                      setTheoryCrops([]);
+                    }}
                     className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 text-xs font-semibold"
                   >
                     Cancelar
@@ -1500,7 +2015,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--accent-ok)] px-4 text-xs font-bold text-[#0b1120] hover:opacity-90 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4" />
-                    <span>Guardar bloques y teoría</span>
+                    <span>
+                      Guardar bloques, teoría
+                      {selectedTheoryCropCount > 0
+                        ? ` y ${selectedTheoryCropCount} figura(s)`
+                        : ""}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1508,7 +2028,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           </div>
         )}
 
-        {/* PASO 3A-bis: Teoría guardada -> ofrecer generar preguntas */}
+        {/* PASO 3A-bis: Teoría guardada */}
         {step === "theory_done" && upload && (
           <div className="mt-5 space-y-4">
             <div className="flex items-start gap-2.5 rounded-xl border border-[var(--accent-ok)]/50 bg-[var(--accent-ok)]/10 p-4 text-sm text-[var(--accent-ok)]">
@@ -1516,7 +2036,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               <div className="text-[var(--text)]">
                 <p className="font-bold">¡Listo! Tu teoría ya forma parte de la asignatura.</p>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Puedes generar preguntas ahora a partir de este archivo o subir más teoría o exámenes tipo test.
+                  Puedes generar preguntas ahora (incluyendo gráficas/tablas y figuras guardadas) o subir un examen en PDF.
                 </p>
               </div>
             </div>
@@ -1537,13 +2057,13 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold hover:border-[var(--primary)]"
               >
                 <Upload className="h-4 w-4" />
-                <span>Subir otro archivo</span>
+                <span>Subir otro PDF</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* PASO 3B: Preguntas tipo test analizadas -> divididas por bloques + pregunta clave */}
+        {/* PASO 3B: Preguntas tipo test analizadas */}
         {(step === "official_choice" || step === "official_with_extra") && (
           <div className="mt-5 space-y-4">
             {upload?.styleSummary && (
@@ -1555,7 +2075,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               </div>
             )}
 
-            {/* Pregunta principal al usuario tras analizar el examen */}
+            {examCrops.length > 0 && (
+              <FigureCropReviewGrid
+                crops={examCrops}
+                blocks={blocks}
+                heading="Imágenes recortadas de este examen"
+                subtitle="Las figuras marcadas se guardarán al confirmar tus preguntas y quedarán vinculadas."
+                onChange={setExamCrops}
+              />
+            )}
+
             {step === "official_choice" && (
               <div className="rounded-2xl border border-[var(--primary)]/50 bg-[var(--primary)]/10 p-4">
                 <p className="text-sm font-bold">
@@ -1565,7 +2094,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   {groupedCandidates.length === 1 ? "" : "s"}.
                 </p>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  ¿Deseas añadir preguntas extra con IA para practicar (usando tu teoría y el estilo de este examen) o guardar únicamente las oficiales?
+                  ¿Deseas añadir preguntas extra con IA para practicar (con gráficas/tablas nuevas y figuras de tu teoría) o guardar únicamente las oficiales?
                 </p>
                 <div className="mt-3.5 flex flex-wrap gap-2.5">
                   <button
@@ -1584,15 +2113,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       void saveCandidatesList(
                         officialCandidates,
                         true,
-                        resetFlow
+                        resetFlow,
+                        true
                       )
                     }
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--accent-ok)] px-4 text-xs font-bold text-[#0b1120] hover:opacity-90 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4" />
-                    <span>
-                      Guardar solo oficiales ({selectedOfficialCount})
-                    </span>
+                    <span>Guardar solo oficiales ({selectedOfficialCount})</span>
                   </button>
                 </div>
               </div>
@@ -1616,7 +2144,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       void saveCandidatesList(
                         [...officialCandidates, ...extraCandidates],
                         false,
-                        resetFlow
+                        resetFlow,
+                        true
                       )
                     }
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-bold hover:border-[var(--accent-ok)] disabled:opacity-50"
@@ -1630,7 +2159,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       void saveCandidatesList(
                         [...officialCandidates, ...extraCandidates],
                         true,
-                        resetFlow
+                        resetFlow,
+                        true
                       )
                     }
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent-ok)] px-4 text-xs font-bold text-[#0b1120] hover:opacity-90 disabled:opacity-50"
@@ -1654,7 +2184,6 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               </div>
             )}
 
-            {/* Desglose visual agrupado por bloques de teoría */}
             <div className="space-y-4">
               {groupedCandidates.map(({ block, items }) => {
                 const offCount = items.filter((q) => q.origin === "official").length;
@@ -1668,9 +2197,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       <div className="flex items-center gap-2">
                         <span
                           className="h-3 w-3 rounded-full"
-                          style={{
-                            backgroundColor: block?.colorHex || "#F59E0B",
-                          }}
+                          style={{ backgroundColor: block?.colorHex || "#F59E0B" }}
                         />
                         <h3 className="text-sm font-bold">
                           {block ? block.name : "Sin bloque asignado"}
@@ -1764,7 +2291,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
         {sourceFiles.length === 0 ? (
           <p className="mt-2 text-sm text-[var(--text-muted)]">
-            Todavía no hay archivos registrados en {subject.name}.
+            Todavía no hay archivos PDF registrados en {subject.name}.
           </p>
         ) : (
           <div className="mt-4 space-y-2.5">
@@ -1772,6 +2299,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               const covPct = f.chunkCount
                 ? Math.round((f.coveredChunkCount / f.chunkCount) * 100)
                 : 0;
+              const figCount = figures.filter((fg) => fg.sourceFileId === f.id).length;
               return (
                 <div
                   key={f.id}
@@ -1791,12 +2319,17 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                         >
                           {f.role === "official" ? "Preguntas tipo test" : "Teoría"}
                         </span>
+                        {figCount > 0 && (
+                          <span className="rounded-md bg-[var(--primary)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--primary)]">
+                            {figCount} figura{figCount === 1 ? "" : "s"}
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1 text-xs text-[var(--text-muted)] tabular-nums">
                         {formatBytes(f.sizeBytes)}
                         {f.chunkCount > 0
                           ? ` · ${f.coveredChunkCount}/${f.chunkCount} fragmentos cubiertos (${covPct}%)`
-                          : " · Solo metadatos (binario no guardado en la nube)"}
+                          : " · Solo metadatos (texto no disponible)"}
                       </p>
                       {f.styleSummary && (
                         <p className="mt-1 text-xs text-[var(--accent-violet)]">
@@ -1828,6 +2361,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         )}
       </section>
 
+      {/* Biblioteca visual de recortes de teoría y examen */}
+      <TheoryFigureLibrary
+        figures={figures}
+        blocks={blocks}
+        onUpdateFigure={props.onUpdateFigure}
+        onDeleteFigure={props.onDeleteFigure}
+      />
+
       {/* Modal de vista previa cuando se generan preguntas desde teoría */}
       {theoryCandidates && (
         <div
@@ -1844,7 +2385,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   {theoryCandidates.length})
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Revisa, edita o desmarca antes de guardar en tu banco.
+                  Revisa las preguntas, gráficas y figuras vinculadas antes de guardar.
                 </p>
               </div>
               <button

@@ -16,6 +16,7 @@ import {
   getProceduralByFamily,
   scoreQuestion,
 } from "../lib/quizEngine";
+import { QuestionVisual } from "./QuestionVisual";
 import type { Block, QuizSession, Topic } from "../types";
 
 interface ActiveSessionViewProps {
@@ -370,11 +371,7 @@ export function ActiveSessionView({
           <h2 className="text-base font-semibold leading-relaxed sm:text-lg whitespace-pre-wrap">
             {q.prompt}
           </h2>
-          {q.visualText && (
-            <pre className="mt-3 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-3 font-mono text-xs leading-relaxed text-[var(--text)]">
-              {q.visualText}
-            </pre>
-          )}
+          {q.visualText && <QuestionVisual visualText={q.visualText} />}
         </div>
 
         {/* Opciones */}

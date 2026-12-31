@@ -13,6 +13,18 @@ export interface DetectedBlock {
   topics: Array<{ name: string; desc: string }>;
 }
 
+export interface DetectedFigureApiItem {
+  pageNumber: number;
+  box2d: [number, number, number, number];
+  title: string;
+  caption: string;
+  kind: "chart" | "table" | "clinical" | "diagram" | "image";
+  keywords: string[];
+  blockId: string;
+  topicId: string;
+  questionHint: string;
+}
+
 export interface AiClientError extends Error {
   raw?: string;
   code?: string;
@@ -303,6 +315,22 @@ export async function summarizeStyleApi(
   );
 }
 
+export async function detectFiguresApi(
+  params: {
+    subjectName: string;
+    role: SourceFileRole;
+    pages: Array<{ pageNumber: number; mimeType: string; base64: string }>;
+    treeSchema?: string;
+  },
+  signal?: AbortSignal
+): Promise<{ figures: DetectedFigureApiItem[] }> {
+  return postJson<{ figures: DetectedFigureApiItem[] }>(
+    "/api/ai/detect-figures",
+    params,
+    { signal, timeoutMs: 85_000, maxRetries: 1 }
+  );
+}
+
 export async function generateQuestionsApi(
   params: {
     subjectName: string;
@@ -317,6 +345,8 @@ export async function generateQuestionsApi(
     treeSchema: string;
     chunksText?: string;
     avoidList?: string;
+    figureCatalog?: string;
+    examFiguresCatalog?: string;
     attachments?: AiAttachmentPayload[];
   },
   signal?: AbortSignal
@@ -353,49 +383,13 @@ export function readFileAsBase64(file: File): Promise<string> {
 export async function prepareAttachmentPayload(
   file: File
 ): Promise<AiAttachmentPayload> {
-  const rawMime =
-    file.type ||
-    (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png");
-
-  // Comprimir imágenes pesadas (> 250 KB) para acelerar subida y análisis multimodal
-  if (rawMime.startsWith("image/") && file.size > 250 * 1024 && typeof document !== "undefined") {
-    try {
-      const url = URL.createObjectURL(file);
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("image_load_error"));
-        el.src = url;
-      });
-      URL.revokeObjectURL(url);
-
-      const maxDim = 1600;
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const targetW = Math.max(1, Math.round(img.width * scale));
-      const targetH = Math.max(1, Math.round(img.height * scale));
-      const canvas = document.createElement("canvas");
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, targetW, targetH);
-        ctx.drawImage(img, 0, 0, targetW, targetH);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-        const idx = dataUrl.indexOf(",");
-        if (idx >= 0) {
-          return {
-            mimeType: "image/jpeg",
-            base64: dataUrl.slice(idx + 1),
-            name: file.name,
-          };
-        }
-      }
-    } catch {
-      // Si el navegador no puede decodificar la imagen (p. ej. HEIC), usar original
-    }
+  const isPdf =
+    file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  if (!isPdf) {
+    throw new Error(
+      `Solo se admiten archivos PDF («${file.name}» no es un PDF).`
+    );
   }
-
   const base64 = await readFileAsBase64(file);
-  return { mimeType: rawMime, base64, name: file.name };
+  return { mimeType: "application/pdf", base64, name: file.name };
 }
