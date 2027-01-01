@@ -85,9 +85,12 @@ interface FirebaseJwtPayload {
   exp?: number;
   iat?: number;
   email?: string;
+  email_verified?: boolean;
 }
 
-async function verifyFirebaseIdToken(token: string): Promise<{ uid: string; email?: string }> {
+async function verifyFirebaseIdToken(
+  token: string
+): Promise<{ uid: string; email?: string; emailVerified: boolean }> {
   if (!firebaseProjectId) {
     throw Object.assign(
       new Error("Configuración de autenticación no disponible en el servidor."),
@@ -176,11 +179,19 @@ async function verifyFirebaseIdToken(token: string): Promise<{ uid: string; emai
       );
       if (lookupRes.ok) {
         const data = (await lookupRes.json()) as {
-          users?: Array<{ localId?: string; email?: string }>;
+          users?: Array<{
+            localId?: string;
+            email?: string;
+            emailVerified?: boolean;
+          }>;
         };
         const u = data.users?.[0];
         if (u?.localId && u.localId === payload.sub) {
-          return { uid: u.localId, email: u.email };
+          return {
+            uid: u.localId,
+            email: u.email,
+            emailVerified: Boolean(u.emailVerified),
+          };
         }
       }
     }
@@ -193,12 +204,22 @@ async function verifyFirebaseIdToken(token: string): Promise<{ uid: string; emai
     );
   }
 
-  return { uid: payload.sub, email: payload.email };
+  return {
+    uid: payload.sub,
+    email: payload.email,
+    emailVerified: Boolean(payload.email_verified),
+  };
 }
 
 interface AuthedRequest extends express.Request {
   authUid?: string;
+  authEmail?: string;
+  authEmailVerified?: boolean;
 }
+
+const OWNER_EMAIL = (process.env.OWNER_EMAIL || "javierlaszar@gmail.com")
+  .trim()
+  .toLowerCase();
 
 async function requireFirebaseAuth(
   req: AuthedRequest,
@@ -224,6 +245,8 @@ async function requireFirebaseAuth(
   try {
     const info = await verifyFirebaseIdToken(token);
     req.authUid = info.uid;
+    req.authEmail = info.email;
+    req.authEmailVerified = info.emailVerified;
     next();
   } catch (err) {
     const anyErr = err as { status?: number; code?: string; message?: string };
@@ -250,8 +273,8 @@ function parsePositiveIntEnv(
 }
 
 const AI_MINUTE_LIMIT = parsePositiveIntEnv("AI_MINUTE_LIMIT", 18, 5, 120);
-const AI_HOUR_LIMIT = parsePositiveIntEnv("AI_HOUR_LIMIT", 120, 10, 2000);
-const AI_DAILY_LIMIT = parsePositiveIntEnv("AI_DAILY_LIMIT", 300, 20, 5000);
+const AI_HOUR_LIMIT = parsePositiveIntEnv("AI_HOUR_LIMIT", 200, 10, 2000);
+const AI_DAILY_LIMIT = parsePositiveIntEnv("AI_DAILY_LIMIT", 500, 20, 5000);
 
 class SlidingWindowLimiter {
   private buckets = new Map<string, number[]>();
@@ -423,6 +446,460 @@ function setQuotaHeaders(res: express.Response, uid: string) {
   res.setHeader("X-RateLimit-Day-Reset", String(q.day.resetInSec));
 }
 
+function sanitizeErrorText(raw: unknown, maxLen = 220): string {
+  return String(raw || "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[correo]")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [token]")
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[clave]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+interface ErrorDiagnosis {
+  category: string;
+  severity: "alta" | "media" | "baja";
+  summary: string;
+  steps: string[];
+}
+
+function diagnoseErrorEntry(entry: {
+  source: "server" | "client" | "user_report";
+  area: string;
+  code: string;
+  message: string;
+}): ErrorDiagnosis {
+  const hay = `${entry.area} ${entry.code} ${entry.message}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+  if (/api_key_invalid|missing_api_key|permission_denied|clave de ia|permiso denegado/.test(hay)) {
+    return {
+      category: "Clave o permisos IA",
+      severity: "alta",
+      summary:
+        "La clave de la API de IA no está configurada, es inválida o el proyecto no tiene permisos activos.",
+      steps: [
+        "Comprueba la variable GEMINI_API_KEY en el panel de secretos de tu app.",
+        "Verifica en Google AI Studio / Cloud Console que la clave siga activa y no esté restringida por dominio o IP.",
+        "Si activaste facturación, revisa que la cuenta de pago no tenga bloqueos pendientes.",
+      ],
+    };
+  }
+
+  if (/resource_exhausted|\b429\b|cuota|limite|quota|rate_limit/.test(hay)) {
+    return {
+      category: "Cuota / Límite",
+      severity: "alta",
+      summary:
+        "Se alcanzó temporalmente el límite de peticiones de la API de IA o el tope de ritmo por usuario/IP.",
+      steps: [
+        "Si el error viene de la API de IA (429), valora activar el pago por uso para ampliar peticiones por minuto y día.",
+        "Si ocurre con varios alumnos en el mismo Wi-Fi universitario, revisa el límite por IP (50 req/min).",
+        "Comprueba el consumo actual en Google AI Studio o Cloud Console.",
+      ],
+    };
+  }
+
+  if (/model_not_found|\b404\b|no se encontro el modelo/.test(hay)) {
+    return {
+      category: "Modelo no disponible",
+      severity: "alta",
+      summary:
+        "El nombre del modelo de IA configurado en el servidor no existe o ya no está disponible para esa clave.",
+      steps: [
+        "Revisa el modelo configurado en server.ts y confirma que está habilitado en tu proyecto.",
+        "Reinicia el servidor tras actualizar el nombre del modelo.",
+      ],
+    };
+  }
+
+  if (/timeout|\b504\b|deadline_exceeded|tardado demasiado|se quedo cargando|colgado|no termina|infinito/.test(hay)) {
+    return {
+      category: "Tiempo de espera",
+      severity: "alta",
+      summary:
+        "La operación tardó más del tiempo permitido, normalmente por un PDF muy extenso, escaneo de muchas páginas o conexión lenta.",
+      steps: [
+        "Pregunta o comprueba cuántas páginas y MB tenía el PDF y si el escaneo de figuras estaba activado.",
+        "Prueba desactivando el escaneo de figuras o dividiendo el PDF si supera las 150–200 páginas.",
+        "Si ocurre con archivos pequeños, revisa si el proveedor de IA presenta latencia alta.",
+      ],
+    };
+  }
+
+  if (/payload_too_large|\b413\b|demasiado grande|supera el limite|peso|pesado|20 mb|12 mb/.test(hay)) {
+    return {
+      category: "Tamaño de archivo",
+      severity: "media",
+      summary:
+        "El archivo o la carga enviada supera el límite de tamaño del servidor (20 MB por PDF binario).",
+      steps: [
+        "Pide al usuario comprimir el PDF o dividirlo por bloques/temas.",
+        "Recuerda que los PDFs de texto puro ocupan mucho menos que los escaneados como imagen.",
+      ],
+    };
+  }
+
+  if (/service_unavailable|\b503\b|\b502\b|saturado|overloaded/.test(hay)) {
+    return {
+      category: "Saturación temporal",
+      severity: "media",
+      summary:
+        "El servicio externo de IA devolvió una sobrecarga puntual o fallo temporal de conexión.",
+      steps: [
+        "Suele resolverse solo en pocos segundos pulsando Reintentar.",
+        "Si se repite muchas veces en un día, comprueba el estado del servicio de IA o los límites del plan gratuito.",
+      ],
+    };
+  }
+
+  if (/invalid_json|empty_response|respuesta vacia|no devolvio un json|formato|truncad/.test(hay)) {
+    return {
+      category: "Respuesta IA incompleta",
+      severity: "media",
+      summary:
+        "La IA devolvió una salida vacía, cortada o con JSON inválido (habitual en fragmentos muy densos o texto mal extraído).",
+      steps: [
+        "Revisa si el PDF contiene texto legible o tablas desordenadas que puedan confundir la extracción.",
+        "Intenta procesar el documento en tramos más pequeños o reintentar la generación.",
+        "Si se repite en la misma ruta, conviene revisar el prompt y el esquema de salida.",
+      ],
+    };
+  }
+
+  if (/contrasena|encrypted|password|danado|corrupt|invalidpdf|escaneado|no es un pdf/.test(hay)) {
+    return {
+      category: "PDF protegido o dañado",
+      severity: "baja",
+      summary:
+        "El archivo adjunto está cifrado con contraseña, dañado o es una imagen escaneada con poco texto seleccionable.",
+      steps: [
+        "Indica al usuario que quite la contraseña o vuelva a exportar el documento a PDF estándar.",
+        "Si es un PDF escaneado, recuerda que requiere lectura visual y es más lento con archivos largos.",
+      ],
+    };
+  }
+
+  if (/duplicad|ya existe|bloque|tema|repetid/.test(hay)) {
+    return {
+      category: "Bloques / duplicados",
+      severity: "baja",
+      summary:
+        "Incidencia relacionada con detección, organización o prevención de duplicados en bloques, temas o archivos.",
+      steps: [
+        "Comprueba si el archivo o bloque ya existía con un nombre muy parecido en la asignatura.",
+        "Pide el nombre exacto del bloque o PDF si parece un falso positivo para afinar la comparación.",
+      ],
+    };
+  }
+
+  if (/firestore|firebase|guardar|guardado|sincroniz|sesion|caducad|auth|token|\b401\b|copia|json|export|import/.test(hay)) {
+    return {
+      category: "Datos / sesión",
+      severity: "alta",
+      summary:
+        "Fallo al autenticar la sesión de Google, sincronizar con Firebase/Firestore o exportar/importar copias.",
+      steps: [
+        "Verifica la pestaña Uso de Firebase para descartar haber superado la cuota diaria gratuita.",
+        "Si es error de sesión (401), suele resolverse cerrando y volviendo a iniciar sesión con Google.",
+        "Si afecta a imágenes tras importar un JSON, recuerda que los recortes de PDF son locales en cada dispositivo.",
+      ],
+    };
+  }
+
+  if (/network|fetch failed|conexion|internet|offline/.test(hay)) {
+    return {
+      category: "Red / conexión",
+      severity: "baja",
+      summary:
+        "La petición no pudo completarse por un corte de red o señal débil en el dispositivo del usuario.",
+      steps: [
+        "No requiere cambios de código si ocurre de forma aislada.",
+        "Recomienda reintentar con Wi-Fi estable si el usuario estaba usando datos móviles.",
+      ],
+    };
+  }
+
+  if (/render_error|js_error|promise_rejection|typeerror|referenceerror|cannot read|undefined|is not a function|pantalla en blanco|se cierra/.test(hay)) {
+    return {
+      category: "Fallo de interfaz",
+      severity: "alta",
+      summary:
+        "Error inesperado de JavaScript en pantalla que puede afectar a un flujo o botón concreto.",
+      steps: [
+        "Anota el código técnico y el apartado indicado para localizar el componente afectado.",
+        "Intenta reproducir el paso exacto (navegador/móvil y acción realizada) y revisa la consola del navegador.",
+        "Suele requerir una corrección rápida en la validación de datos o estado del componente.",
+      ],
+    };
+  }
+
+  if (/test|examen|estudio|pregunta|respuesta|correg|nota|puntuacion|opcion|imagen|grafica|tabla|figura|recorte/.test(hay)) {
+    return {
+      category: "Test / figuras",
+      severity: "media",
+      summary:
+        "Incidencia en el funcionamiento del test, corrección/puntuación o visualización de gráficas y figuras.",
+      steps: [
+        "Revisa si la pregunta es de tipo opción única, múltiple o V/F y sus opciones/penalización.",
+        "Si falta una imagen o gráfica, verifica si se guardó en este dispositivo o si la IA la generó en el modo correcto.",
+        "Si el fallo viene de una pregunta oficial mal extraída, se puede corregir manualmente en el banco.",
+      ],
+    };
+  }
+
+  return {
+    category: "Revisión manual",
+    severity: entry.source === "server" ? "media" : "baja",
+    summary:
+      entry.source === "user_report"
+        ? "Aviso enviado manualmente por un usuario sin una causa técnica exacta identificada."
+        : "Error registrado sin un patrón conocido; conviene revisar el mensaje y el apartado afectado.",
+    steps: [
+      "Intenta reproducir el fallo entrando al mismo apartado indicado arriba.",
+      "Si necesitas más detalle, pregunta al usuario qué PDF/acción usaba y si ocurría en móvil o ordenador.",
+    ],
+  };
+}
+
+class CapacityMonitor {
+  private startedAt = new Date().toISOString();
+  private dateKey = "";
+  private requestsToday = 0;
+  private uniqueUsersToday = new Set<string>();
+  private recentRequests: Array<{ ts: number; uid: string }> = [];
+  private minuteBuckets = new Map<number, number>();
+  private peakRequestsPerMinute = 0;
+  private geminiQuotaErrorsToday = 0;
+  private rateLimitBlocksToday = 0;
+  private ipBlocksToday = 0;
+  private errorsToday = 0;
+  private userReportsToday = 0;
+  private recentAlerts: Array<{
+    ts: string;
+    kind: "quota_error" | "rate_limit" | "ip_limit";
+    message: string;
+  }> = [];
+  private recentErrors: Array<{
+    ts: string;
+    source: "server" | "client" | "user_report";
+    area: string;
+    code: string;
+    message: string;
+    diagnosis: ErrorDiagnosis;
+  }> = [];
+
+  private ensureToday(now = new Date()) {
+    const key = now.toISOString().slice(0, 10);
+    if (this.dateKey !== key) {
+      this.dateKey = key;
+      this.requestsToday = 0;
+      this.uniqueUsersToday.clear();
+      this.minuteBuckets.clear();
+      this.peakRequestsPerMinute = 0;
+      this.geminiQuotaErrorsToday = 0;
+      this.rateLimitBlocksToday = 0;
+      this.ipBlocksToday = 0;
+      this.errorsToday = 0;
+      this.userReportsToday = 0;
+    }
+    const cutoffHour = now.getTime() - 60 * 60_000;
+    this.recentRequests = this.recentRequests.filter((r) => r.ts > cutoffHour);
+    const oldestMin = Math.floor(cutoffHour / 60_000);
+    for (const mk of this.minuteBuckets.keys()) {
+      if (mk < oldestMin) this.minuteBuckets.delete(mk);
+    }
+  }
+
+  private pushAlert(
+    kind: "quota_error" | "rate_limit" | "ip_limit",
+    message: string
+  ) {
+    this.recentAlerts.unshift({ ts: new Date().toISOString(), kind, message });
+    if (this.recentAlerts.length > 25) this.recentAlerts.length = 25;
+  }
+
+  recordError(entry: {
+    source: "server" | "client" | "user_report";
+    area: string;
+    code: string;
+    message: string;
+  }) {
+    this.ensureToday();
+    if (entry.source === "user_report") this.userReportsToday += 1;
+    else this.errorsToday += 1;
+
+    const cleanArea = sanitizeErrorText(entry.area || "General", 50) || "General";
+    const cleanCode = sanitizeErrorText(entry.code || "ERROR", 40) || "ERROR";
+    const cleanMessage =
+      sanitizeErrorText(entry.message || "Error sin detalle.", 240) ||
+      "Error sin detalle.";
+
+    const diagnosis = diagnoseErrorEntry({
+      source: entry.source,
+      area: cleanArea,
+      code: cleanCode,
+      message: cleanMessage,
+    });
+
+    this.recentErrors.unshift({
+      ts: new Date().toISOString(),
+      source: entry.source,
+      area: cleanArea,
+      code: cleanCode,
+      message: cleanMessage,
+      diagnosis,
+    });
+    if (this.recentErrors.length > 40) this.recentErrors.length = 40;
+  }
+
+  clearLogs() {
+    this.ensureToday();
+    this.recentAlerts = [];
+    this.recentErrors = [];
+    this.errorsToday = 0;
+    this.userReportsToday = 0;
+  }
+
+  recordAiRequest(uid: string) {
+    const now = new Date();
+    this.ensureToday(now);
+    const ts = now.getTime();
+    this.requestsToday += 1;
+    this.uniqueUsersToday.add(uid);
+    this.recentRequests.push({ ts, uid });
+    const minKey = Math.floor(ts / 60_000);
+    const curMin = (this.minuteBuckets.get(minKey) || 0) + 1;
+    this.minuteBuckets.set(minKey, curMin);
+    if (curMin > this.peakRequestsPerMinute) {
+      this.peakRequestsPerMinute = curMin;
+    }
+  }
+
+  recordLimitBlock(kind: "ip" | "minute" | "hour" | "day") {
+    this.ensureToday();
+    this.rateLimitBlocksToday += 1;
+    if (kind === "ip") {
+      this.ipBlocksToday += 1;
+      this.pushAlert(
+        "ip_limit",
+        "Una conexión IP alcanzó el límite de 50 peticiones/min (posible red compartida o uso muy intenso)."
+      );
+    } else if (kind === "day") {
+      this.pushAlert(
+        "rate_limit",
+        "Un usuario alcanzó el cupo diario de solicitudes de IA."
+      );
+    } else if (kind === "hour") {
+      this.pushAlert(
+        "rate_limit",
+        "Un usuario alcanzó el límite horario de solicitudes de IA."
+      );
+    } else {
+      this.pushAlert(
+        "rate_limit",
+        "Un usuario alcanzó el límite de ritmo por minuto."
+      );
+    }
+  }
+
+  recordUpstreamQuotaError() {
+    this.ensureToday();
+    this.geminiQuotaErrorsToday += 1;
+    this.pushAlert(
+      "quota_error",
+      "La API de IA devolvió un error de límite de cuota (429 / RESOURCE_EXHAUSTED)."
+    );
+  }
+
+  getReport() {
+    this.ensureToday();
+    const usersLastHour = new Set(this.recentRequests.map((r) => r.uid)).size;
+    const requestsLastHour = this.recentRequests.length;
+    const usersToday = this.uniqueUsersToday.size;
+
+    const reasons: string[] = [];
+    let status: "ok" | "watch" | "upgrade" = "ok";
+
+    if (this.geminiQuotaErrorsToday >= 1) {
+      status = "upgrade";
+      reasons.push(
+        `La API de IA ha devuelto ${this.geminiQuotaErrorsToday} error(es) de cuota hoy.`
+      );
+    }
+    if (usersToday >= 8) {
+      status = "upgrade";
+      reasons.push(
+        `Ya hay ${usersToday} usuarios distintos usando la IA hoy.`
+      );
+    } else if (usersToday >= 4 && status === "ok") {
+      status = "watch";
+      reasons.push(
+        `Hay ${usersToday} usuarios distintos usando la IA hoy; vigila los picos en exámenes.`
+      );
+    }
+    if (this.requestsToday >= 200) {
+      status = "upgrade";
+      reasons.push(
+        `Se han procesado ${this.requestsToday} solicitudes de IA hoy.`
+      );
+    } else if (this.requestsToday >= 80 && status === "ok") {
+      status = "watch";
+      reasons.push(
+        `Se han procesado ${this.requestsToday} solicitudes de IA hoy.`
+      );
+    }
+    if (this.peakRequestsPerMinute >= 12) {
+      status = "upgrade";
+      reasons.push(
+        `Se alcanzó un pico de ${this.peakRequestsPerMinute} solicitudes en un solo minuto.`
+      );
+    }
+    if (this.ipBlocksToday >= 1) {
+      if (status === "ok") status = "watch";
+      reasons.push(
+        `Una red compartida alcanzó el límite por IP ${this.ipBlocksToday} vez/veces hoy.`
+      );
+    }
+    if (this.rateLimitBlocksToday >= 3 && status === "ok") {
+      status = "watch";
+      reasons.push(
+        `Se registraron ${this.rateLimitBlocksToday} bloqueos por límite de uso hoy.`
+      );
+    }
+    if (reasons.length === 0) {
+      reasons.push(
+        "El uso actual es bajo y no se han detectado errores de cuota de la API."
+      );
+    }
+
+    return {
+      status,
+      reasons,
+      startedAt: this.startedAt,
+      dateKey: this.dateKey,
+      requestsToday: this.requestsToday,
+      requestsLastHour,
+      uniqueUsersToday: usersToday,
+      uniqueUsersLastHour: usersLastHour,
+      peakRequestsPerMinute: this.peakRequestsPerMinute,
+      geminiQuotaErrorsToday: this.geminiQuotaErrorsToday,
+      rateLimitBlocksToday: this.rateLimitBlocksToday,
+      ipBlocksToday: this.ipBlocksToday,
+      errorsToday: this.errorsToday,
+      userReportsToday: this.userReportsToday,
+      recentAlerts: this.recentAlerts,
+      recentErrors: this.recentErrors,
+    };
+  }
+}
+
+const capacityMonitor = new CapacityMonitor();
+const clientErrorLimiter = new SlidingWindowLimiter(10, 60_000);
+
 function rateLimitPreAuth(
   req: express.Request,
   res: express.Response,
@@ -431,6 +908,7 @@ function rateLimitPreAuth(
   const ip = req.ip || req.socket.remoteAddress || "unknown";
   const chk = ipLimiter.check(ip);
   if (!chk.allowed) {
+    capacityMonitor.recordLimitBlock("ip");
     res.setHeader("Retry-After", String(chk.retryAfterSec));
     res.status(429).json({
       error: `Demasiadas peticiones desde tu conexión. Espera ${chk.retryAfterSec}s e inténtalo de nuevo.`,
@@ -449,6 +927,7 @@ function rateLimitPostAuth(
   const uid = req.authUid || "unknown";
   const minChk = uidMinuteLimiter.peek(uid);
   if (!minChk.allowed) {
+    capacityMonitor.recordLimitBlock("minute");
     setQuotaHeaders(res, uid);
     res.setHeader("Retry-After", String(minChk.retryAfterSec));
     res.status(429).json({
@@ -459,6 +938,7 @@ function rateLimitPostAuth(
   }
   const hourChk = uidHourLimiter.peek(uid);
   if (!hourChk.allowed) {
+    capacityMonitor.recordLimitBlock("hour");
     setQuotaHeaders(res, uid);
     res.setHeader("Retry-After", String(hourChk.retryAfterSec));
     const mins = Math.max(1, Math.ceil(hourChk.retryAfterSec / 60));
@@ -470,6 +950,7 @@ function rateLimitPostAuth(
   }
   const dayChk = uidDailyLimiter.peek(uid);
   if (!dayChk.allowed) {
+    capacityMonitor.recordLimitBlock("day");
     setQuotaHeaders(res, uid);
     res.setHeader("Retry-After", String(dayChk.resetInSec));
     res.status(429).json({
@@ -482,6 +963,7 @@ function rateLimitPostAuth(
   uidMinuteLimiter.record(uid);
   uidHourLimiter.record(uid);
   uidDailyLimiter.record(uid);
+  capacityMonitor.recordAiRequest(uid);
   setQuotaHeaders(res, uid);
   next();
 }
@@ -780,12 +1262,13 @@ function makeStructureCacheKey(
   return h.digest("hex");
 }
 
-function formatAiError(err: unknown) {
+function formatAiError(err: unknown, area = "IA") {
   const anyErr = err as { status?: number; message?: string; code?: string } | null;
   const rawMessage = anyErr?.message || String(err);
   let status = anyErr?.status || 500;
   let code = anyErr?.code || "AI_ERROR";
   let message = rawMessage;
+  let isQuotaError = false;
 
   if (code === "TIMEOUT" || /DEADLINE_EXCEEDED/i.test(rawMessage)) {
     status = 504;
@@ -801,6 +1284,8 @@ function formatAiError(err: unknown) {
     code = "PERMISSION_DENIED";
     message = "Permiso denegado por el proveedor de IA. Revisa la configuración en Ajustes > Secrets.";
   } else if (/RESOURCE_EXHAUSTED|429|quota/i.test(rawMessage)) {
+    isQuotaError = true;
+    capacityMonitor.recordUpstreamQuotaError();
     status = 429;
     code = "RESOURCE_EXHAUSTED";
     message =
@@ -818,6 +1303,15 @@ function formatAiError(err: unknown) {
     code = "SERVICE_UNAVAILABLE";
     message =
       "El servicio de IA está momentáneamente saturado. Espera unos segundos y pulsa Reintentar.";
+  }
+
+  if (!isQuotaError) {
+    capacityMonitor.recordError({
+      source: "server",
+      area,
+      code: `${status} ${code}`,
+      message,
+    });
   }
   return { status, code, message };
 }
@@ -980,6 +1474,87 @@ app.get(
     const uid = req.authUid || "unknown";
     setQuotaHeaders(res, uid);
     res.json(buildQuotaSnapshot(uid));
+  }
+);
+
+// Registro de errores de interfaz o avisos enviados por usuarios autenticados (sin descontar cupo de IA)
+app.post(
+  "/api/client-error",
+  rateLimitPreAuth,
+  requireFirebaseAuth,
+  (req: AuthedRequest, res) => {
+    const uid = req.authUid || "unknown";
+    const chk = clientErrorLimiter.check(uid);
+    if (!chk.allowed) {
+      res.status(429).json({
+        error: "Has enviado varios avisos seguidos. Espera un minuto antes de enviar otro.",
+        code: "RATE_LIMITED_REPORT",
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      source?: unknown;
+      area?: unknown;
+      code?: unknown;
+      message?: unknown;
+    };
+    const source = body.source === "user_report" ? "user_report" : "client";
+    const message = sanitizeErrorText(body.message, 240);
+    if (!message) {
+      res.status(400).json({
+        error: "Describe brevemente el problema antes de enviarlo.",
+        code: "EMPTY_MESSAGE",
+      });
+      return;
+    }
+    const area = sanitizeErrorText(
+      body.area || (source === "user_report" ? "Informe de usuario" : "Interfaz"),
+      50
+    );
+    const code = sanitizeErrorText(
+      body.code || (source === "user_report" ? "USER_REPORT" : "CLIENT_ERROR"),
+      40
+    );
+
+    capacityMonitor.recordError({ source, area, code, message });
+    res.status(204).end();
+  }
+);
+
+// Panel privado del propietario para saber cuándo activar el plan de pago por uso y revisar errores
+app.get(
+  "/api/admin/capacity",
+  rateLimitPreAuth,
+  requireFirebaseAuth,
+  (req: AuthedRequest, res) => {
+    const email = (req.authEmail || "").trim().toLowerCase();
+    if (!req.authEmailVerified || !email || email !== OWNER_EMAIL) {
+      res.status(403).json({
+        error: "Acceso restringido al propietario de la aplicación.",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+    res.json(capacityMonitor.getReport());
+  }
+);
+
+app.delete(
+  "/api/admin/capacity/errors",
+  rateLimitPreAuth,
+  requireFirebaseAuth,
+  (req: AuthedRequest, res) => {
+    const email = (req.authEmail || "").trim().toLowerCase();
+    if (!req.authEmailVerified || !email || email !== OWNER_EMAIL) {
+      res.status(403).json({
+        error: "Acceso restringido al propietario de la aplicación.",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+    capacityMonitor.clearLogs();
+    res.json(capacityMonitor.getReport());
   }
 );
 
@@ -1150,7 +1725,7 @@ Cada tema debe incluir un nombre concreto y una descripción breve (1 frase).${
       batchCount: textBatches.length,
     });
   } catch (err) {
-    const { status, code, message } = formatAiError(err);
+    const { status, code, message } = formatAiError(err, "Detectar bloques");
     res.status(status).json({ error: message, code });
   }
 });
@@ -1219,7 +1794,7 @@ app.post("/api/ai/summarize-style", async (req, res) => {
       sendJsonGzipped(req, res, 200, { styleSummary: rawText.slice(0, 900) });
     }
   } catch (err) {
-    const { status, code, message } = formatAiError(err);
+    const { status, code, message } = formatAiError(err, "Resumir estilo");
     res.status(status).json({ error: message, code });
   }
 });
@@ -1434,7 +2009,7 @@ Si una página no contiene ninguna figura académica relevante, no inventes ning
 
     sendJsonGzipped(req, res, 200, { figures: out.slice(0, 64) });
   } catch (err) {
-    const { status, code, message } = formatAiError(err);
+    const { status, code, message } = formatAiError(err, "Detectar figuras");
     res.status(status).json({ error: message, code });
   }
 });
@@ -1748,7 +2323,7 @@ Reglas estrictas:
       ...(mayBeTruncated ? { mayBeTruncated: true } : {}),
     });
   } catch (err) {
-    const { status, code, message } = formatAiError(err);
+    const { status, code, message } = formatAiError(err, "Generar preguntas");
     res.status(status).json({ error: message, code });
   }
 });

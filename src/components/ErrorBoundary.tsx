@@ -1,5 +1,6 @@
 import React from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
+import { reportClientErrorApi } from "../lib/aiClient";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -22,6 +23,15 @@ export class ErrorBoundary extends React.Component<
     };
   }
 
+  componentDidCatch(error: Error) {
+    void reportClientErrorApi({
+      source: "client",
+      area: "Interfaz",
+      code: error?.name || "RENDER_ERROR",
+      message: error?.message || "Error inesperado en pantalla.",
+    });
+  }
+
   render() {
     if (this.state.hasError) {
       return (
@@ -40,7 +50,7 @@ export class ErrorBoundary extends React.Component<
               className="mt-5 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--primary-hover)]"
             >
               <RotateCcw className="h-4 w-4" />
-              Recargar UniRed
+              Recargar RedUni
             </button>
           </div>
         </div>

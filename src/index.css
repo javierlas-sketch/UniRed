@@ -2,43 +2,48 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f1f5f9;
+  --bg: #f6f7fa;
   --surface: #ffffff;
-  --surface2: #f8fafc;
-  --surface3: #e2e8f0;
-  --border: #cbd5e1;
-  --border-subtle: #e2e8f0;
-  --text: #0f172a;
-  --text-muted: #475569;
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --accent-cyan: #0284c7;
-  --accent-teal: #0d9488;
-  --accent-violet: #7c3aed;
-  --accent-amber: #d97706;
-  --accent-ok: #16a34a;
-  --accent-bad: #dc2626;
+  --surface2: #f1f4f9;
+  --surface3: #e5eaf2;
+  --border: #e0e5ee;
+  --border-subtle: #ebeff6;
+  --text: #111827;
+  --text-muted: #5a6475;
+  --primary: #1b326b;
+  --primary-hover: #142654;
+  --accent-cyan: #0f766e;
+  --accent-teal: #0f766e;
+  --accent-cobalt: #1b326b;
+  --accent-violet: #4338ca;
+  --accent-amber: #b45309;
+  --accent-ok: #0f766e;
+  --accent-bad: #b91c1c;
+  --card-shadow: 0 1px 2px rgba(17, 24, 39, 0.035);
+  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .dark {
-  --bg: #0b1120;
-  --surface: #131c31;
-  --surface2: #1c2842;
-  --surface3: #243354;
-  --border: #2c3e66;
-  --border-subtle: #1e2d4a;
-  --text: #f1f5f9;
-  --text-muted: #94a3b8;
-  --primary: #6366f1;
-  --primary-hover: #818cf8;
-  --accent-cyan: #38bdf8;
-  --accent-teal: #2dd4bf;
-  --accent-violet: #c084fc;
-  --accent-amber: #f59e0b;
-  --accent-ok: #22c55e;
-  --accent-bad: #ef4444;
+  --bg: #0d121c;
+  --surface: #141b29;
+  --surface2: #1b2436;
+  --surface3: #243047;
+  --border: #232d42;
+  --border-subtle: #1b2436;
+  --text: #eef2f7;
+  --text-muted: #93a1b8;
+  --primary: #3b6fd4;
+  --primary-hover: #5384e0;
+  --accent-cyan: #24a08a;
+  --accent-teal: #24a08a;
+  --accent-cobalt: #60a5fa;
+  --accent-violet: #a78bfa;
+  --accent-amber: #d99a38;
+  --accent-ok: #24a08a;
+  --accent-bad: #e05a5a;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 @layer base {
@@ -53,7 +58,12 @@
   }
 
   .dark body {
-    letter-spacing: 0.005em;
+    letter-spacing: 0.004em;
+  }
+
+  h1 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
   }
 
   code,
@@ -61,6 +71,17 @@
   .font-mono {
     font-family: var(--font-mono);
   }
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.012em;
+}
+
+.bento-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
 }
 
 .tabular-nums {

@@ -1,5 +1,5 @@
 import { Loader2, AlertCircle } from "lucide-react";
-import { UniRedLogo } from "./UniRedLogo";
+import { UniRedLogo, UniRedWordmark } from "./UniRedLogo";
 
 interface LoginScreenProps {
   loading: boolean;
@@ -10,17 +10,24 @@ interface LoginScreenProps {
 export function LoginScreen({ loading, error, onSignIn }: LoginScreenProps) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg)] px-6 py-12 text-[var(--text)]">
-      <div className="flex w-full max-w-xs flex-col items-center gap-7 text-center">
-        <div className="flex flex-col items-center gap-4">
-          <UniRedLogo size={64} />
-          <h1 className="text-3xl font-extrabold tracking-tight">UniRed</h1>
+      <div className="flex w-full max-w-sm flex-col items-center gap-7 text-center">
+        <div className="flex flex-col items-center gap-3.5">
+          <UniRedLogo size={54} />
+          <h1 className="text-4xl leading-none">
+            <UniRedWordmark />
+          </h1>
+          <p className="mt-1 max-w-[34ch] text-sm leading-relaxed text-[var(--text-muted)]">
+            Convierte tus apuntes y exámenes en PDF en test interactivos con IA.
+            Organiza tus asignaturas, entrena en modo estudio o examen real y
+            sigue tu evolución en tiempo real.
+          </p>
         </div>
 
         <button
           type="button"
           onClick={onSignIn}
           disabled={loading}
-          className="inline-flex min-h-[48px] w-full items-center justify-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--surface2)] disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex min-h-[48px] w-full max-w-xs items-center justify-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-3 text-sm font-semibold text-[var(--text)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--surface2)] disabled:cursor-not-allowed disabled:opacity-60"
         >
           {loading ? (
             <Loader2 className="h-5 w-5 animate-spin text-[var(--primary)]" />

@@ -133,6 +133,117 @@ export async function fetchAiQuotaApi(
   return snapshot;
 }
 
+export interface AdminCapacityAlert {
+  ts: string;
+  kind: "quota_error" | "rate_limit" | "ip_limit";
+  message: string;
+}
+
+export interface AdminErrorDiagnosis {
+  category: string;
+  severity: "alta" | "media" | "baja";
+  summary: string;
+  steps: string[];
+}
+
+export interface AdminErrorEntry {
+  ts: string;
+  source: "server" | "client" | "user_report";
+  area: string;
+  code: string;
+  message: string;
+  diagnosis?: AdminErrorDiagnosis;
+}
+
+export interface AdminCapacityReport {
+  status: "ok" | "watch" | "upgrade";
+  reasons: string[];
+  startedAt: string;
+  dateKey: string;
+  requestsToday: number;
+  requestsLastHour: number;
+  uniqueUsersToday: number;
+  uniqueUsersLastHour: number;
+  peakRequestsPerMinute: number;
+  geminiQuotaErrorsToday: number;
+  rateLimitBlocksToday: number;
+  ipBlocksToday: number;
+  errorsToday: number;
+  userReportsToday: number;
+  recentAlerts: AdminCapacityAlert[];
+  recentErrors: AdminErrorEntry[];
+}
+
+export async function fetchAdminCapacityApi(
+  signal?: AbortSignal
+): Promise<AdminCapacityReport | null> {
+  if (!auth.currentUser) return null;
+  const authHeaders = await getIdTokenHeader();
+  const res = await fetch("/api/admin/capacity", {
+    method: "GET",
+    headers: { ...authHeaders },
+    signal,
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as AdminCapacityReport;
+}
+
+export async function clearAdminErrorsApi(): Promise<AdminCapacityReport | null> {
+  if (!auth.currentUser) return null;
+  const authHeaders = await getIdTokenHeader();
+  const res = await fetch("/api/admin/capacity/errors", {
+    method: "DELETE",
+    headers: { ...authHeaders },
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as AdminCapacityReport;
+}
+
+const recentErrorSentMap = new Map<string, number>();
+
+export async function reportClientErrorApi(payload: {
+  source: "client" | "user_report";
+  area: string;
+  code?: string;
+  message: string;
+}): Promise<boolean> {
+  try {
+    if (!auth.currentUser) return false;
+    const cleanMsg = String(payload.message || "").trim().slice(0, 240);
+    if (!cleanMsg) return false;
+
+    if (payload.source === "client") {
+      const dedupeKey = `${payload.area}:${payload.code || ""}:${cleanMsg.slice(0, 80)}`;
+      const now = Date.now();
+      const prev = recentErrorSentMap.get(dedupeKey) || 0;
+      if (now - prev < 30_000) return false;
+      recentErrorSentMap.set(dedupeKey, now);
+      if (recentErrorSentMap.size > 40) {
+        const oldest = recentErrorSentMap.keys().next().value;
+        if (oldest) recentErrorSentMap.delete(oldest);
+      }
+    }
+
+    const authHeaders = await getIdTokenHeader();
+    const res = await fetch("/api/client-error", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders,
+      },
+      body: JSON.stringify({
+        source: payload.source,
+        area: payload.area.slice(0, 50),
+        code: (payload.code || "").slice(0, 40),
+        message: cleanMsg,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function isAbortedError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const e = err as { name?: string; code?: string };

@@ -42,7 +42,11 @@ import {
   updateUserTheme,
 } from "./lib/firestoreRepo";
 import { clearAllChunkCaches } from "./lib/chunkCache";
-import { clearStructureAnalysisCache } from "./lib/aiClient";
+import {
+  clearStructureAnalysisCache,
+  fetchAdminCapacityApi,
+  reportClientErrorApi,
+} from "./lib/aiClient";
 import {
   clearFigureUrlCache,
   deleteFigureById,
@@ -122,7 +126,7 @@ interface ExportBundlePayload {
 }
 
 interface ExportPayload {
-  app: "UniRed";
+  app: "RedUni" | "UniRed";
   version: number;
   exportedAt: string;
   activeSubjectId?: string;
@@ -134,7 +138,7 @@ function applyThemeDom(mode: ThemeMode) {
   root.classList.toggle("dark", mode === "dark");
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", mode === "dark" ? "#0B1120" : "#F3F6FB");
+    meta.setAttribute("content", mode === "dark" ? "#0D121C" : "#F6F7FA");
   }
 }
 
@@ -295,6 +299,43 @@ export default function App() {
     };
   }, [user, bundle?.subject.id]);
 
+  // Captura silenciosa de errores inesperados de la app para el registro del propietario
+  useEffect(() => {
+    if (!user) return;
+    const onWindowError = (event: ErrorEvent) => {
+      const msg = String(event.message || "").trim();
+      if (!msg || /ResizeObserver loop/i.test(msg)) return;
+      void reportClientErrorApi({
+        source: "client",
+        area: "App",
+        code: event.error?.name || "JS_ERROR",
+        message: msg,
+      });
+    };
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      const msg =
+        reason instanceof Error
+          ? reason.message
+          : typeof reason === "string"
+            ? reason
+            : "";
+      if (!msg || /AbortError|cancelad/i.test(msg)) return;
+      void reportClientErrorApi({
+        source: "client",
+        area: "App",
+        code: reason instanceof Error ? reason.name : "PROMISE_REJECTION",
+        message: msg,
+      });
+    };
+    window.addEventListener("error", onWindowError);
+    window.addEventListener("unhandledrejection", onUnhandledRejection);
+    return () => {
+      window.removeEventListener("error", onWindowError);
+      window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    };
+  }, [user]);
+
   // Suscripción al estado de autenticación de Google
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
@@ -342,6 +383,34 @@ export default function App() {
           setActiveSubjectId("");
           setBundle(null);
         }
+
+        if (
+          currentUser.emailVerified &&
+          currentUser.email?.toLowerCase() === "javierlaszar@gmail.com"
+        ) {
+          void fetchAdminCapacityApi()
+            .then((report) => {
+              if (!report) return;
+              const issues =
+                (report.errorsToday || 0) + (report.userReportsToday || 0);
+              if (report.status === "upgrade") {
+                notify(
+                  issues > 0
+                    ? `Aviso de propietario: conviene activar pago por uso y hay ${issues} error(es)/informe(s) nuevos en Cuenta y Ajustes.`
+                    : "Aviso de capacidad: conviene activar el pago por uso de la API (revisa Cuenta y Ajustes).",
+                  "warn"
+                );
+              } else if (issues > 0) {
+                notify(
+                  `Hay ${issues} error(es) o informe(s) de usuarios registrados hoy (revisa Cuenta y Ajustes).`,
+                  "warn"
+                );
+              }
+            })
+            .catch(() => {
+              // Silenciar si no está disponible
+            });
+        }
       } catch (err) {
         const msg = formatReadableFirestoreError(err);
         setLoadError(msg);
@@ -373,7 +442,7 @@ export default function App() {
       ) {
         setAuthError(
           isInAppWebView
-            ? "Estás abriendo UniRed dentro del navegador de otra app. Ábrelo en Safari o Chrome para iniciar sesión con Google."
+            ? "Estás abriendo RedUni dentro del navegador de otra app. Ábrelo en Safari o Chrome para iniciar sesión con Google."
             : "El navegador bloqueó la ventana de Google. Permite las ventanas emergentes (en iPhone: Ajustes > Safari) e inténtalo de nuevo."
         );
       } else if (code === "auth/network-request-failed") {
@@ -1914,7 +1983,7 @@ export default function App() {
       }
 
       const payload: ExportPayload = {
-        app: "UniRed",
+        app: "RedUni",
         version: 1,
         exportedAt: new Date().toISOString(),
         activeSubjectId: activeSubject?.id || "",
@@ -1927,7 +1996,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `unired-copia-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `reduni-copia-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1948,7 +2017,7 @@ export default function App() {
       const raw = JSON.parse(text) as Partial<ExportPayload>;
       if (!raw || !Array.isArray(raw.bundles) || raw.bundles.length === 0) {
         throw new Error(
-          "El archivo JSON no contiene asignaturas válidas de UniRed."
+          "El archivo JSON no contiene asignaturas válidas de RedUni."
         );
       }
       parsed = raw as ExportPayload;
