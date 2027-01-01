@@ -31,6 +31,108 @@ export interface AiClientError extends Error {
   status?: number;
 }
 
+export interface AiQuotaWindow {
+  used: number;
+  limit: number;
+  remaining: number;
+  resetInSec: number;
+}
+
+export interface AiQuotaSnapshot {
+  hour: AiQuotaWindow;
+  day: AiQuotaWindow & { dateKey?: string };
+  updatedAt: number;
+}
+
+type AiQuotaListener = (snapshot: AiQuotaSnapshot) => void;
+let lastQuotaSnapshot: AiQuotaSnapshot | null = null;
+const quotaListeners = new Set<AiQuotaListener>();
+
+function emitQuota(snapshot: AiQuotaSnapshot) {
+  lastQuotaSnapshot = snapshot;
+  for (const listener of quotaListeners) {
+    try {
+      listener(snapshot);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function getLastAiQuota(): AiQuotaSnapshot | null {
+  return lastQuotaSnapshot;
+}
+
+export function subscribeAiQuota(listener: AiQuotaListener): () => void {
+  quotaListeners.add(listener);
+  return () => {
+    quotaListeners.delete(listener);
+  };
+}
+
+function updateQuotaFromHeaders(headers: Headers) {
+  const hourLimit = Number(headers.get("X-RateLimit-Hour-Limit"));
+  const hourRem = Number(headers.get("X-RateLimit-Hour-Remaining"));
+  const hourReset = Number(headers.get("X-RateLimit-Hour-Reset"));
+  const dayLimit = Number(headers.get("X-RateLimit-Day-Limit"));
+  const dayRem = Number(headers.get("X-RateLimit-Day-Remaining"));
+  const dayReset = Number(headers.get("X-RateLimit-Day-Reset"));
+
+  if (
+    !Number.isFinite(hourLimit) ||
+    hourLimit <= 0 ||
+    !Number.isFinite(hourRem) ||
+    !Number.isFinite(dayLimit) ||
+    dayLimit <= 0 ||
+    !Number.isFinite(dayRem)
+  ) {
+    return;
+  }
+
+  emitQuota({
+    hour: {
+      limit: hourLimit,
+      remaining: Math.max(0, hourRem),
+      used: Math.max(0, hourLimit - hourRem),
+      resetInSec: Number.isFinite(hourReset) ? Math.max(0, hourReset) : 0,
+    },
+    day: {
+      limit: dayLimit,
+      remaining: Math.max(0, dayRem),
+      used: Math.max(0, dayLimit - dayRem),
+      resetInSec: Number.isFinite(dayReset) ? Math.max(0, dayReset) : 0,
+      dateKey: lastQuotaSnapshot?.day.dateKey,
+    },
+    updatedAt: Date.now(),
+  });
+}
+
+export async function fetchAiQuotaApi(
+  signal?: AbortSignal
+): Promise<AiQuotaSnapshot | null> {
+  if (!auth.currentUser) return null;
+  const authHeaders = await getIdTokenHeader();
+  const res = await fetch("/api/ai/quota", {
+    method: "GET",
+    headers: { ...authHeaders },
+    signal,
+  });
+  updateQuotaFromHeaders(res.headers);
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    hour?: AiQuotaWindow;
+    day?: AiQuotaWindow & { dateKey?: string };
+  };
+  if (!data?.hour || !data?.day) return lastQuotaSnapshot;
+  const snapshot: AiQuotaSnapshot = {
+    hour: data.hour,
+    day: data.day,
+    updatedAt: Date.now(),
+  };
+  emitQuota(snapshot);
+  return snapshot;
+}
+
 export function isAbortedError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const e = err as { name?: string; code?: string };
@@ -125,6 +227,7 @@ async function postJson<T>(
         throw netErr;
       }
 
+      updateQuotaFromHeaders(res.headers);
       const rawText = await res.text();
       let parsed: Record<string, unknown> = {};
       try {
@@ -240,7 +343,7 @@ export async function detectStructureApi(
     batchCount?: number;
   }>("/api/ai/detect-structure", params, {
     signal,
-    timeoutMs: 70_000,
+    timeoutMs: 120_000,
     maxRetries: 1,
   });
 
@@ -327,7 +430,7 @@ export async function detectFiguresApi(
   return postJson<{ figures: DetectedFigureApiItem[] }>(
     "/api/ai/detect-figures",
     params,
-    { signal, timeoutMs: 85_000, maxRetries: 1 }
+    { signal, timeoutMs: 120_000, maxRetries: 1 }
   );
 }
 
@@ -345,6 +448,7 @@ export async function generateQuestionsApi(
     treeSchema: string;
     chunksText?: string;
     avoidList?: string;
+    excludePrompts?: string[];
     figureCatalog?: string;
     examFiguresCatalog?: string;
     attachments?: AiAttachmentPayload[];

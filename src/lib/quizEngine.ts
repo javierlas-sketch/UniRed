@@ -24,21 +24,45 @@ import type {
 export const MAX_CHUNK_CONTENT_LEN = 12000;
 
 export const FIXED_OPT_RE =
-  /(las\s+dos|las\s+3|las\s+tres|todas\s+las|ninguna\s+de\s+las|ambas\s+anteriores|ninguna\s+es\s+v[áa]lida|ninguna\s+es\s+correcta|todas\s+son\s+correctas|todas\s+anteriores)/i;
+  /(las\s+dos|las\s+3|las\s+tres|todas\s+las|todas\s+salvo|todas\s+excepto|ninguna\s+de\s+las|ninguna\s+de\s+ellas|ambas\s+(son|anteriores|respuestas|opciones)|ninguna\s+es\s+v[áa]lida|ninguna\s+es\s+correcta|ninguna\s+de\s+las\s+anteriores\s+respuestas|todas\s+son\s+correctas|todas\s+son\s+ciertas|todas\s+son\s+verdaderas|todas\s+son\s+falsas|todas\s+anteriores|todas\s+las\s+respuestas|solo\s+la\s+(primera|segunda|tercera|cuarta|anterior|opci[óo]n|respuesta)|[úu]nicamente\s+la\s+(primera|segunda|tercera|cuarta|anterior|opci[óo]n|respuesta)|(la\s+)?(primera|segunda|tercera|cuarta)\s+y\s+(la\s+)?(primera|segunda|tercera|cuarta)|\b[a-f]\s*\)\s*(,|y|e)\s*[a-f]\s*\)|\b(las\s+)?(opciones|respuestas)\s+[a-f]\s*(,|y|e)\s*[a-f]\b|^\s*[a-f]\s*\)\s*y\s*[a-f]\s*\)?\b|^\s*[a-f]\s+y\s+[a-f]\s*(son|es)?\s*(correct|verdader|fals|v[áa]lid|ciert|ciertas)?\s*\.?$|^\s*[a-f]\s*,\s*[a-f]\s+y\s+[a-f]\b|\b[a-f]\s+y\s+[a-f]\s+son\s+(correct|verdader|fals|v[áa]lid|ciert)|\b[a-f]\s*\)\s+es\s+correct|\b[a-f]\s*\)\s+no\s+es\s+correct|\b(solo|únicamente|unicamente)\s+(la\s+)?[a-f]\s*\)?\b|\b(ninguna|todas)\s+son\s+(v[áa]lidas|correctas|falsas|verdaderas)\b|\b(ninguna|todas)\s+es\s+correcta\b)/i;
 
 const ES_STOPWORDS = new Set([
   "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al",
-  "a", "en", "con", "por", "para", "sin", "sobre", "entre", "hasta", "desde",
+  "a", "en", "con", "por", "para", "sobre", "entre", "hasta", "desde",
   "como", "que", "cual", "cuales", "cuanto", "cuantos", "cuanta", "cuantas",
   "donde", "cuando", "se", "su", "sus", "le", "les", "lo", "es", "son", "fue",
   "era", "ser", "esta", "estan", "este", "estos", "estas", "ese", "esa", "esos",
-  "esas", "aquel", "y", "o", "u", "ni", "pero", "mas", "sino", "ya", "no", "si",
+  "esas", "aquel", "y", "o", "u", "pero", "mas", "sino", "ya",
   "muy", "menos", "todo", "toda", "todos", "todas", "otro", "otra", "otros",
   "otras", "cada", "mismo", "misma", "siguiente", "siguientes", "afirmacion",
   "correcta", "incorrecta", "falsa", "verdadera", "indica", "senala", "segun",
-  "respecto", "puede", "debe", "hacer", "cuyo", "cuya", "hay", "tiene", "solo",
+  "respecto", "puede", "debe", "hacer", "cuyo", "cuya", "hay", "tiene",
   "tambien", "porque", "hacia",
 ]);
+
+const CRITICAL_SHORT_TOKENS = new Set([
+  "no", "ni", "si", "sin",
+  "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+  "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx",
+]);
+
+const NEGATION_RE =
+  /\b(no|ni|nunca|jamas|tampoco|ningun|ninguna|ninguno|sin|excepto|salvo|incorrecta|incorrecto|falsa|falso|excepcion|carece|prohibid[oa]|no es|no son|no puede|no podra|no podran|no corresponde|no procede)\b/;
+
+const LEGAL_REF_RE =
+  /\b(?:art(?:iculo)?|titulo|capitulo|seccion|disposicion|ley)\s+([0-9]+|[ivxlcdm]+)\b/g;
+
+function extractLegalRefs(normalized: string): string {
+  const refs: string[] = [];
+  for (const m of normalized.matchAll(LEGAL_REF_RE)) {
+    refs.push(m[0].replace(/\s+/g, "_"));
+  }
+  return Array.from(new Set(refs)).sort().join("|");
+}
+
+function hasNegationPolarity(normalized: string): boolean {
+  return NEGATION_RE.test(normalized);
+}
 
 export function randInt(a: number, b: number): number {
   return Math.floor(Math.random() * (b - a + 1)) + a;
@@ -89,7 +113,13 @@ export function normText(s: string): string {
 export function tokenize(s: string): string[] {
   return normText(s)
     .split(" ")
-    .filter((w) => w.length > 2 && !ES_STOPWORDS.has(w));
+    .filter(
+      (w) =>
+        w.length > 0 &&
+        (CRITICAL_SHORT_TOKENS.has(w) ||
+          /\d/.test(w) ||
+          (w.length > 2 && !ES_STOPWORDS.has(w)))
+    );
 }
 
 export function jaccardSimilarity(textA: string, textB: string): number {
@@ -107,8 +137,18 @@ export function findDuplicateReason(
   existing: Array<{ prompt: string; concept?: string }>,
   threshold = 0.55
 ): string | null {
+  const candNorm = normText(candidate.prompt);
   const candConcept = normText(candidate.concept || "");
+  const candNeg = hasNegationPolarity(candNorm);
+  const candRefs = extractLegalRefs(candNorm);
   for (const ex of existing) {
+    const exNorm = normText(ex.prompt);
+    // Evita marcar como duplicadas preguntas con polaridad opuesta (ej. "es" vs "NO es")
+    if (candNeg !== hasNegationPolarity(exNorm)) continue;
+    // Evita marcar como duplicadas preguntas sobre artículos/títulos distintos
+    const exRefs = extractLegalRefs(exNorm);
+    if (candRefs && exRefs && candRefs !== exRefs) continue;
+
     const sim = jaccardSimilarity(candidate.prompt, ex.prompt);
     if (sim >= threshold) {
       return `Enunciado muy similar (${Math.round(sim * 100)}%) a: «${ex.prompt.slice(0, 72)}…»`;
@@ -147,6 +187,39 @@ export function findExactDuplicateReason(
       .join("|");
     if (!candOpts || !exOpts || candOpts === exOpts) {
       return `Duplicada exacta (100%) de: «${ex.prompt.slice(0, 72)}…»`;
+    }
+  }
+  return null;
+}
+
+export function normalizeFileNameKey(name: string): string {
+  const withoutExt = String(name || "").replace(/\.pdf$/i, "");
+  const withoutCopySuffix = withoutExt
+    .replace(/\s*\(\d+\)\s*$/g, "")
+    .replace(/[\s_-]+(copia|copy)$/i, "");
+  return normText(withoutCopySuffix);
+}
+
+export function findDuplicateSourceFile<
+  T extends { name: string; sizeBytes: number }
+>(
+  name: string,
+  sizeBytes: number,
+  existing: T[]
+): { file: T; reason: "same_name" | "same_copy_and_size" } | null {
+  const exactNorm = normText(name);
+  const baseKey = normalizeFileNameKey(name);
+  for (const f of existing) {
+    if (normText(f.name) === exactNorm) {
+      return { file: f, reason: "same_name" };
+    }
+    if (
+      sizeBytes > 0 &&
+      f.sizeBytes === sizeBytes &&
+      baseKey &&
+      normalizeFileNameKey(f.name) === baseKey
+    ) {
+      return { file: f, reason: "same_copy_and_size" };
     }
   }
   return null;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Edit3,
@@ -61,6 +61,11 @@ export function SubjectsBankTab({
   const [fType, setFType] = useState("");
   const [fOrigin, setFOrigin] = useState("");
   const [fState, setFState] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(80);
+
+  useEffect(() => {
+    setVisibleLimit(80);
+  }, [search, fBlock, fTopic, fType, fOrigin, fState]);
 
   // Quick classify drafts
   const [drafts, setDrafts] = useState<
@@ -395,7 +400,7 @@ export function SubjectsBankTab({
               No hay preguntas que coincidan con los filtros.
             </p>
           ) : (
-            filtered.slice(0, 80).map((q) => {
+            filtered.slice(0, visibleLimit).map((q) => {
               const blk = blocks.find((b) => b.id === q.blockId);
               const top = topics.find((t) => t.id === q.topicId);
               return (
@@ -504,6 +509,20 @@ export function SubjectsBankTab({
             })
           )}
         </div>
+        {filtered.length > visibleLimit && (
+          <div className="mt-4 flex flex-col items-center gap-2 border-t border-[var(--border-subtle)] pt-4">
+            <p className="text-xs text-[var(--text-muted)] tabular-nums">
+              Mostrando {visibleLimit} de {filtered.length} preguntas
+            </p>
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((prev) => prev + 80)}
+              className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
+            >
+              Mostrar más ({Math.min(80, filtered.length - visibleLimit)} más)
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Editor manual de pregunta */}

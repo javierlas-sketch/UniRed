@@ -56,6 +56,7 @@ import {
   buildSessionBatch,
   getProceduralByFamily,
   isQuestionUnclassified,
+  normText,
   scoreQuestion,
   shuffleQuestionForSession,
 } from "./lib/quizEngine";
@@ -782,6 +783,17 @@ export default function App() {
       const nextChecked = [...prev.checked];
       nextAnswers[prev.index] = [];
       if (prev.mode === "study") nextChecked[prev.index] = true;
+      return { ...prev, answers: nextAnswers, checked: nextChecked };
+    });
+  };
+
+  const handleRetryStudy = () => {
+    setSession((prev) => {
+      if (!prev || prev.mode !== "study") return prev;
+      const nextAnswers = [...prev.answers];
+      const nextChecked = [...prev.checked];
+      nextAnswers[prev.index] = [];
+      nextChecked[prev.index] = false;
       return { ...prev, answers: nextAnswers, checked: nextChecked };
     });
   };
@@ -1572,8 +1584,101 @@ export default function App() {
     }>
   ): Promise<{ blocks: Block[]; topics: Topic[] }> => {
     if (!user || !bundle) return { blocks: [], topics: [] };
-    const { blocks: createdBlocks, topics: createdTopics } =
-      await createTreeBatch(user.uid, bundle.subject.id, blocksToAdd);
+
+    const existingBlockByKey = new Map<string, Block>();
+    for (const b of bundle.blocks) {
+      existingBlockByKey.set(normText(b.name), b);
+    }
+
+    const existingTopicKeysByBlock = new Map<string, Set<string>>();
+    for (const t of bundle.topics) {
+      const set = existingTopicKeysByBlock.get(t.blockId) || new Set<string>();
+      set.add(normText(t.name));
+      existingTopicKeysByBlock.set(t.blockId, set);
+    }
+
+    const seenNewBlockKeys = new Set<string>();
+    const newBlocksPayload: Array<{
+      data: BlockDoc;
+      topics: Array<{ name: string; desc: string }>;
+    }> = [];
+    const topicsForExistingBlocks: Array<{
+      blockId: string;
+      name: string;
+      desc: string;
+    }> = [];
+    let skippedDupBlocks = 0;
+    let skippedDupTopics = 0;
+
+    for (const item of blocksToAdd) {
+      const bKey = normText(item.data.name);
+      if (!bKey) continue;
+
+      const existingBlock = existingBlockByKey.get(bKey);
+      if (existingBlock) {
+        skippedDupBlocks += 1;
+        const tKeys =
+          existingTopicKeysByBlock.get(existingBlock.id) || new Set<string>();
+        existingTopicKeysByBlock.set(existingBlock.id, tKeys);
+        for (const t of item.topics) {
+          const tKey = normText(t.name);
+          if (!tKey) continue;
+          if (tKeys.has(tKey)) {
+            skippedDupTopics += 1;
+            continue;
+          }
+          tKeys.add(tKey);
+          topicsForExistingBlocks.push({
+            blockId: existingBlock.id,
+            name: t.name.trim(),
+            desc: t.desc.trim(),
+          });
+        }
+        continue;
+      }
+
+      if (seenNewBlockKeys.has(bKey)) {
+        skippedDupBlocks += 1;
+        continue;
+      }
+      seenNewBlockKeys.add(bKey);
+
+      const seenTopicKeys = new Set<string>();
+      const cleanTopics: Array<{ name: string; desc: string }> = [];
+      for (const t of item.topics) {
+        const tKey = normText(t.name);
+        if (!tKey) continue;
+        if (seenTopicKeys.has(tKey)) {
+          skippedDupTopics += 1;
+          continue;
+        }
+        seenTopicKeys.add(tKey);
+        cleanTopics.push({ name: t.name.trim(), desc: t.desc.trim() });
+      }
+      newBlocksPayload.push({ data: item.data, topics: cleanTopics });
+    }
+
+    const createdBlocks: Block[] = [];
+    const createdTopics: Topic[] = [];
+
+    if (newBlocksPayload.length > 0) {
+      const res = await createTreeBatch(
+        user.uid,
+        bundle.subject.id,
+        newBlocksPayload
+      );
+      createdBlocks.push(...res.blocks);
+      createdTopics.push(...res.topics);
+    }
+
+    for (const t of topicsForExistingBlocks) {
+      const nt = await createTopic(user.uid, bundle.subject.id, {
+        blockId: t.blockId,
+        name: t.name,
+        desc: t.desc,
+      });
+      createdTopics.push(nt);
+    }
 
     const nextBlocks = [...bundle.blocks, ...createdBlocks].sort(
       (a, b) => a.orderIndex - b.orderIndex
@@ -1582,6 +1687,13 @@ export default function App() {
     setBundle((prev) =>
       prev ? { ...prev, blocks: nextBlocks, topics: nextTopics } : prev
     );
+
+    if (skippedDupBlocks > 0 || skippedDupTopics > 0) {
+      notify(
+        `Se omitieron duplicados ya existentes (${skippedDupBlocks} bloque(s), ${skippedDupTopics} tema(s)).`,
+        "info"
+      );
+    }
     return { blocks: nextBlocks, topics: nextTopics };
   };
 
@@ -2038,6 +2150,7 @@ export default function App() {
         for (const existing of previousSubjects) {
           try {
             await deleteSubjectDeep(user.uid, existing.id);
+            await deleteFiguresBySubject(user.uid, existing.id).catch(() => {});
           } catch {
             failedDeletes.push(existing.name);
           }
@@ -2209,6 +2322,7 @@ export default function App() {
               onSelectOption={handleSelectOption}
               onConfirmStudy={handleConfirmStudy}
               onBlank={handleBlank}
+              onRetryStudy={handleRetryStudy}
               onToggleFlag={handleToggleFlag}
               onToggleMastered={() => void handleToggleMastered()}
               onRegenProcedural={handleRegenProcedural}

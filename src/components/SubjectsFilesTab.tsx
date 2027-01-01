@@ -18,11 +18,15 @@ import {
 import {
   detectFiguresApi,
   detectStructureApi,
+  fetchAiQuotaApi,
   generateQuestionsApi,
+  getLastAiQuota,
   isAbortedError,
   prepareAttachmentPayload,
   runParallelBatches,
+  subscribeAiQuota,
   type AiAttachmentPayload,
+  type AiQuotaSnapshot,
   type DetectedBlock,
 } from "../lib/aiClient";
 import {
@@ -37,8 +41,11 @@ import {
 } from "../lib/pdfEngine";
 import {
   buildTreeSchemaText,
+  findDuplicateSourceFile,
   formatBytes,
+  jaccardSimilarity,
   makeId,
+  normText,
   splitTextIntoChunks,
   validateAiQuestions,
   type FigureLookupEntry,
@@ -137,17 +144,58 @@ interface PreparedUpload {
 
 type EditableDetectedBlock = Omit<DetectedBlock, "topics"> & {
   keep: boolean;
-  topics: Array<{ name: string; desc: string; keep: boolean }>;
+  existingBlockId?: string;
+  topics: Array<{
+    name: string;
+    desc: string;
+    keep: boolean;
+    alreadyExists?: boolean;
+  }>;
 };
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
-const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
-const MAX_FIGURE_SCAN_PAGES = 16;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_PDF_TEXT_PAGES = 500;
+const MAX_FIGURE_SCAN_PAGES = 32;
 
 function revokeCropUrls(crops: ReviewableFigureCrop[]) {
   for (const c of crops) {
     if (c.previewUrl) URL.revokeObjectURL(c.previewUrl);
   }
+}
+
+function buildAvoidList(
+  items: Array<{ concept?: string; prompt: string }>,
+  maxItems: number,
+  maxPromptLen = 110
+): string {
+  const seen = new Set<string>();
+  const picked: string[] = [];
+  for (let i = items.length - 1; i >= 0 && picked.length < maxItems; i--) {
+    const item = items[i];
+    const cleanPrompt = String(item.prompt || "").replace(/\s+/g, " ").trim();
+    if (!cleanPrompt) continue;
+    const key = normText(cleanPrompt).slice(0, 90);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const concept = String(item.concept || "").trim().slice(0, 48);
+    picked.push(
+      concept
+        ? `- [${concept}] ${cleanPrompt.slice(0, maxPromptLen)}`
+        : `- ${cleanPrompt.slice(0, maxPromptLen)}`
+    );
+  }
+  return picked.reverse().join("\n");
+}
+
+function formatQuotaReset(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return "en breve";
+  if (sec < 60) return "en menos de 1 min";
+  const mins = Math.ceil(sec / 60);
+  if (mins < 60) return `en aprox. ${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `en aprox. ${hrs} h ${remMins} min` : `en aprox. ${hrs} h`;
 }
 
 export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
@@ -162,19 +210,27 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   // Flujo Teoría
-  const [scanTheoryFigures, setScanTheoryFigures] = useState(true);
+  const [scanTheoryFigures, setScanTheoryFigures] = useState(false);
   const [detectedTree, setDetectedTree] = useState<EditableDetectedBlock[] | null>(null);
   const [theoryCrops, setTheoryCrops] = useState<ReviewableFigureCrop[]>([]);
   const [theoryCandidates, setTheoryCandidates] = useState<CandidateQuestion[] | null>(null);
   const [theoryWarnings, setTheoryWarnings] = useState<string[]>([]);
+  const [theoryChunkCursor, setTheoryChunkCursor] = useState(0);
+  const [theoryChunkTotal, setTheoryChunkTotal] = useState(0);
 
   // Flujo Preguntas tipo test
+  const [scanOfficialFigures, setScanOfficialFigures] = useState(false);
   const [examCrops, setExamCrops] = useState<ReviewableFigureCrop[]>([]);
   const [officialCandidates, setOfficialCandidates] = useState<CandidateQuestion[]>([]);
   const [extraCandidates, setExtraCandidates] = useState<CandidateQuestion[]>([]);
   const [officialWarnings, setOfficialWarnings] = useState<string[]>([]);
   const [truncatedNotice, setTruncatedNotice] = useState<string | null>(null);
+  const [canContinueOfficial, setCanContinueOfficial] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
+  const [quota, setQuota] = useState<AiQuotaSnapshot | null>(() =>
+    getLastAiQuota()
+  );
+  const warnedQuotaKeyRef = useRef<string | null>(null);
 
   const activeAbortRef = useRef<AbortController | null>(null);
   const lastRetryRef = useRef<(() => Promise<void>) | null>(null);
@@ -205,6 +261,67 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     };
   }, []);
 
+  useEffect(() => {
+    const unsub = subscribeAiQuota((snap) => setQuota(snap));
+    const ctrl = new AbortController();
+    void fetchAiQuotaApi(ctrl.signal).catch(() => {
+      // Silenciar si no hay conexión o sesión activa todavía
+    });
+    return () => {
+      unsub();
+      ctrl.abort();
+    };
+  }, [uid]);
+
+  const quotaAlert = useMemo(() => {
+    if (!quota) return null;
+    const hourWarnThreshold = Math.max(5, Math.ceil(quota.hour.limit * 0.2));
+    const dayWarnThreshold = Math.max(10, Math.ceil(quota.day.limit * 0.2));
+
+    if (quota.day.remaining <= 0) {
+      return {
+        level: "error" as const,
+        key: "day-0",
+        text: `Has alcanzado tu cupo diario de ${quota.day.limit} solicitudes de IA. Se restablece ${formatQuotaReset(quota.day.resetInSec)}.`,
+      };
+    }
+    if (quota.hour.remaining <= 0) {
+      return {
+        level: "error" as const,
+        key: "hour-0",
+        text: `Has alcanzado tu límite horario de ${quota.hour.limit} solicitudes de IA. Podrás continuar ${formatQuotaReset(quota.hour.resetInSec)}.`,
+      };
+    }
+    if (quota.day.remaining <= dayWarnThreshold) {
+      return {
+        level: "warn" as const,
+        key: `day-low`,
+        text: `Atención: te quedan ${quota.day.remaining} de ${quota.day.limit} solicitudes de IA hoy (se restablece ${formatQuotaReset(quota.day.resetInSec)}).`,
+      };
+    }
+    if (quota.hour.remaining <= hourWarnThreshold) {
+      return {
+        level: "warn" as const,
+        key: `hour-low`,
+        text: `Atención: te quedan ${quota.hour.remaining} de ${quota.hour.limit} solicitudes de IA esta hora (se restablece ${formatQuotaReset(quota.hour.resetInSec)}).`,
+      };
+    }
+    return null;
+  }, [quota]);
+
+  useEffect(() => {
+    if (!quotaAlert) {
+      warnedQuotaKeyRef.current = null;
+      return;
+    }
+    if (warnedQuotaKeyRef.current === quotaAlert.key) return;
+    warnedQuotaKeyRef.current = quotaAlert.key;
+    props.onNotify(
+      quotaAlert.text,
+      quotaAlert.level === "error" ? "bad" : "warn"
+    );
+  }, [quotaAlert]);
+
   const resetFlow = () => {
     cancelActiveRequest();
     revokeCropUrls(theoryCropsRef.current);
@@ -219,10 +336,13 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     setExamCrops([]);
     setTheoryCandidates(null);
     setTheoryWarnings([]);
+    setTheoryChunkCursor(0);
+    setTheoryChunkTotal(0);
     setOfficialCandidates([]);
     setExtraCandidates([]);
     setOfficialWarnings([]);
     setTruncatedNotice(null);
+    setCanContinueOfficial(false);
     setErrorMsg(null);
     setStatusMsg(null);
   };
@@ -248,8 +368,21 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
     if (file.size > MAX_UPLOAD_BYTES) {
       setErrorMsg(
-        `El PDF «${file.name}» (${formatBytes(file.size)}) supera el límite de 12 MB. Divide el documento en partes más pequeñas.`
+        `El PDF «${file.name}» (${formatBytes(file.size)}) supera el límite de 20 MB. Divide el documento en partes más pequeñas.`
       );
+      return;
+    }
+
+    const dupFile = findDuplicateSourceFile(file.name, file.size, sourceFiles);
+    if (dupFile) {
+      const roleLabel =
+        dupFile.file.role === "official" ? "Preguntas tipo test" : "Teoría";
+      const msg =
+        dupFile.reason === "same_copy_and_size"
+          ? `Este PDF parece una copia idéntica de «${dupFile.file.name}» (ya guardado como ${roleLabel}, mismo tamaño). No se permiten archivos duplicados; si quieres reemplazarlo, elimínalo primero en «Archivos registrados».`
+          : `El archivo «${dupFile.file.name}» ya está subido en esta asignatura como ${roleLabel}. No se permiten archivos duplicados; si quieres subir una versión nueva, elimínalo primero en «Archivos registrados».`;
+      setErrorMsg(msg);
+      props.onNotify("Archivo duplicado: ya está registrado en esta asignatura.", "warn");
       return;
     }
 
@@ -257,14 +390,34 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       setBusy("Leyendo PDF y preparando texto por páginas…");
       const [att, pdfData] = await Promise.all([
         prepareAttachmentPayload(file),
-        extractPdfText(file, 120, (p, total) => {
+        extractPdfText(file, MAX_PDF_TEXT_PAGES, (p, total) => {
           setBusy(`Extrayendo texto del PDF (pág. ${p}/${total})…`);
-        }).catch(() => ({
-          pageCount: 1,
-          fullText: "",
-          pageTexts: [],
-          scannedOrSparse: true,
-        })),
+        }).catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err || "");
+          const name = err instanceof Error ? err.name : "";
+          const lower = `${name} ${msg}`.toLowerCase();
+          if (lower.includes("password") || lower.includes("encrypted")) {
+            throw new Error(
+              `El PDF «${file.name}» está protegido con contraseña. Quítale la contraseña antes de subirlo.`
+            );
+          }
+          if (
+            lower.includes("invalidpdf") ||
+            lower.includes("invalid pdf") ||
+            lower.includes("corrupt") ||
+            lower.includes("format error")
+          ) {
+            throw new Error(
+              `El archivo «${file.name}» parece estar dañado o no es un PDF válido.`
+            );
+          }
+          return {
+            pageCount: 1,
+            fullText: "",
+            pageTexts: [],
+            scannedOrSparse: true,
+          };
+        }),
       ]);
 
       revokeCropUrls(theoryCropsRef.current);
@@ -273,8 +426,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       setExamCrops([]);
       setDetectedTree(null);
       setTheoryCandidates(null);
+      setTheoryChunkCursor(0);
+      setTheoryChunkTotal(0);
       setOfficialCandidates([]);
       setExtraCandidates([]);
+      setTruncatedNotice(null);
+      setCanContinueOfficial(false);
 
       setUpload({
         file,
@@ -308,6 +465,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       }
       return current.savedFile;
     }
+    const dupExisting = findDuplicateSourceFile(
+      current.name,
+      current.sizeBytes,
+      sourceFiles
+    );
+    if (dupExisting) {
+      throw new Error(
+        `El archivo «${dupExisting.file.name}» ya está registrado en esta asignatura. Elimínalo primero en «Archivos registrados» si quieres sustituirlo.`
+      );
+    }
     const chunks = current.text
       ? splitTextIntoChunks(current.text, current.name)
       : [];
@@ -324,6 +491,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       chunks
     );
   };
+
+  const getLatestOfficialStyle = (): string =>
+    [...sourceFiles]
+      .reverse()
+      .find((f) => f.role === "official" && f.styleSummary)?.styleSummary || "";
 
   const persistKeptCrops = async (
     crops: ReviewableFigureCrop[],
@@ -578,19 +750,70 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         return;
       }
 
+      const seenDetectedBlockKeys = new Set<string>();
+      let dupBlockCount = 0;
+      let dupTopicCount = 0;
+
+      const annotated: EditableDetectedBlock[] = (res.blocks || [])
+        .filter((b) => {
+          const bk = normText(b.name);
+          if (!bk || seenDetectedBlockKeys.has(bk)) {
+            if (bk) dupBlockCount += 1;
+            return false;
+          }
+          seenDetectedBlockKeys.add(bk);
+          return true;
+        })
+        .map((b) => {
+          const bNorm = normText(b.name);
+          const matchedExisting = blocks.find(
+            (ex) =>
+              normText(ex.name) === bNorm ||
+              (bNorm.length >= 8 && jaccardSimilarity(ex.name, b.name) >= 0.85)
+          );
+          if (matchedExisting) dupBlockCount += 1;
+          const existingTopicNorms = new Set(
+            topics
+              .filter((t) =>
+                matchedExisting ? t.blockId === matchedExisting.id : false
+              )
+              .map((t) => normText(t.name))
+          );
+          const seenTopicKeys = new Set<string>();
+          const cleanTopics = (b.topics || [])
+            .filter((t) => {
+              const tk = normText(t.name);
+              if (!tk || seenTopicKeys.has(tk)) return false;
+              seenTopicKeys.add(tk);
+              return true;
+            })
+            .map((t) => {
+              const alreadyExists = existingTopicNorms.has(normText(t.name));
+              if (alreadyExists) dupTopicCount += 1;
+              return { ...t, keep: !alreadyExists, alreadyExists };
+            });
+
+          return {
+            ...b,
+            name: matchedExisting ? matchedExisting.name : b.name,
+            existingBlockId: matchedExisting?.id,
+            keep: !matchedExisting,
+            topics: cleanTopics,
+          };
+        });
+
       lastRetryRef.current = null;
-      setDetectedTree(
-        (res.blocks || []).map((b) => ({
-          ...b,
-          keep: true,
-          topics: (b.topics || []).map((t) => ({ ...t, keep: true })),
-        }))
-      );
+      setDetectedTree(annotated);
       revokeCropUrls(theoryCropsRef.current);
       setTheoryCrops(figCrops);
 
       const notes: string[] = [];
       if (res.cached) notes.push("Bloques recuperados desde caché.");
+      if (dupBlockCount > 0 || dupTopicCount > 0) {
+        notes.push(
+          `Se detectaron elementos ya existentes (${dupBlockCount} bloque(s), ${dupTopicCount} tema(s)) y se han desmarcado para evitar duplicados.`
+        );
+      }
       if (figCrops.length > 0) {
         notes.push(
           `${figCrops.length} figura(s) recortada(s) listas para revisar y guardar en tu biblioteca.`
@@ -690,7 +913,13 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     setErrorMsg(null);
     setStatusMsg(null);
     const keptBlocks = (detectedTree || [])
-      .filter((b) => b.keep && b.name.trim())
+      .filter(
+        (b) =>
+          b.name.trim() &&
+          (b.keep ||
+            (Boolean(b.existingBlockId) &&
+              b.topics.some((t) => t.keep && !t.alreadyExists && t.name.trim())))
+      )
       .map((b, idx) => ({
         data: {
           name: b.name.trim(),
@@ -699,7 +928,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             blocks.reduce((m, x) => Math.max(m, x.orderIndex), 0) + idx + 1,
         },
         topics: b.topics
-          .filter((t) => t.keep && t.name.trim())
+          .filter((t) => t.keep && !t.alreadyExists && t.name.trim())
           .map((t) => ({ name: t.name.trim(), desc: t.desc.trim() })),
       }));
 
@@ -711,7 +940,35 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           : Promise.resolve({ blocks, topics }),
         persistSourceFileIfNeeded(upload, "theory"),
       ]);
-      const savedMap = await persistKeptCrops(theoryCrops, savedFile, "theory");
+      const savedMap = await persistKeptCrops(
+        (() => {
+          if (keptBlocks.length === 0 || theoryCrops.length === 0) return theoryCrops;
+          const prevBlockIds = new Set(blocks.map((b) => b.id));
+          const createdBlocks = treeRes.blocks.filter((b) => !prevBlockIds.has(b.id));
+          if (createdBlocks.length === 0) return theoryCrops;
+          const byName = new Map(
+            createdBlocks.map((b) => [normText(b.name), b.id])
+          );
+          return theoryCrops.map((crop) => {
+            if (crop.blockId && treeRes.blocks.some((b) => b.id === crop.blockId)) {
+              return crop;
+            }
+            const hay = normText(`${crop.title} ${crop.caption} ${crop.keywords.join(" ")}`);
+            for (const [nameNorm, id] of byName.entries()) {
+              if (nameNorm.length >= 4 && hay.includes(nameNorm)) {
+                return { ...crop, blockId: id };
+              }
+            }
+            // Si el PDF solo creó un bloque nuevo, asigna la figura a ese bloque automáticamente
+            if (createdBlocks.length === 1) {
+              return { ...crop, blockId: createdBlocks[0].id };
+            }
+            return crop;
+          });
+        })(),
+        savedFile,
+        "theory"
+      );
       revokeCropUrls(theoryCropsRef.current);
       setTheoryCrops([]);
       setUpload({ ...upload, savedFile });
@@ -756,34 +1013,49 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     return [...tempEntries, ...savedEntries];
   };
 
-  const handleGenerateFromCurrentTheory = async () => {
+  const handleGenerateFromCurrentTheory = async (fromNextTranche = false) => {
     if (!upload) return;
     setErrorMsg(null);
     setStatusMsg(null);
     setCanRetry(false);
-    lastRetryRef.current = () => handleGenerateFromCurrentTheory();
+    lastRetryRef.current = () => handleGenerateFromCurrentTheory(fromNextTranche);
     const controller = startRequest();
     try {
-      const savedOfficialStyle =
-        sourceFiles.find((f) => f.role === "official" && f.styleSummary)
-          ?.styleSummary || "";
-      const avoidList = questions
-        .slice(-30)
-        .map((q) => `- [${q.concept}] ${q.prompt.slice(0, 80)}`)
-        .join("\n");
+      const savedOfficialStyle = getLatestOfficialStyle();
+      const avoidList = buildAvoidList(questions, 80, 110);
       const treeSchema = buildTreeSchemaText(blocks, topics);
       const figureCatalog = buildFigureCatalogText(figures);
 
-      const textBatches =
+      const allChunks =
         !upload.scannedOrSparse && upload.text.length > 300
-          ? splitTextForParallelGeneration(upload.text, 3)
+          ? splitTextIntoChunks(upload.text, upload.name)
           : [];
+      const TRANCHE_SIZE = 3;
+      const startIdx = fromNextTranche ? theoryChunkCursor : 0;
+      const trancheChunks =
+        allChunks.length > 0
+          ? allChunks.slice(startIdx, startIdx + TRANCHE_SIZE)
+          : [];
+      const textBatches =
+        trancheChunks.length > 0
+          ? trancheChunks.map((c) => c.content.slice(0, 14000))
+          : !upload.scannedOrSparse && upload.text.length > 300
+            ? splitTextForParallelGeneration(upload.text, 3)
+            : [];
+      const nextCursor =
+        allChunks.length > 0
+          ? Math.min(allChunks.length, startIdx + trancheChunks.length)
+          : 0;
 
       let rawCombined: unknown[] = [];
       let partialFailures = 0;
 
       if (textBatches.length <= 1) {
-        setBusy("Generando preguntas (con gráficas y figuras de teoría)…");
+        setBusy(
+          allChunks.length > TRANCHE_SIZE
+            ? `Generando preguntas (tramo ${Math.min(startIdx + 1, allChunks.length)}–${nextCursor} de ${allChunks.length})…`
+            : "Generando preguntas desde tu teoría…"
+        );
         const res = await generateQuestionsApi(
           {
             subjectName: subject.name,
@@ -848,7 +1120,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         rawCombined,
         blocks,
         topics,
-        questions,
+        [...questions, ...(fromNextTranche && theoryCandidates ? theoryCandidates : [])],
         "variant",
         "",
         "unclassified",
@@ -863,8 +1135,38 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         return;
       }
 
+      // Actualizar progreso real de fragmentos del PDF de teoría recién guardado
+      if (upload.savedFile && trancheChunks.length > 0) {
+        try {
+          const savedChunks = await props.onLoadFileChunks(upload.savedFile.id);
+          const trancheOrders = new Set(trancheChunks.map((c) => c.orderIndex));
+          const usedSaved = savedChunks.filter((sc) =>
+            trancheOrders.has(sc.orderIndex)
+          );
+          if (usedSaved.length > 0) {
+            const coveredSet = new Set(
+              savedChunks
+                .filter((c) => (c.askedCount || 0) > 0)
+                .map((c) => c.id)
+            );
+            usedSaved.forEach((u) => coveredSet.add(u.id));
+            await props.onMarkChunksUsed(
+              upload.savedFile.id,
+              usedSaved,
+              coveredSet.size
+            );
+          }
+        } catch {
+          // No bloquea la revisión de preguntas si falla el marcado secundario
+        }
+      }
+
       lastRetryRef.current = null;
-      setTheoryCandidates(candidates);
+      setTheoryChunkCursor(nextCursor);
+      setTheoryChunkTotal(allChunks.length);
+      setTheoryCandidates((prev) =>
+        fromNextTranche && prev ? [...prev, ...candidates] : candidates
+      );
       setTheoryWarnings(
         partialFailures > 0
           ? [
@@ -874,9 +1176,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           : warnings
       );
       setStatusMsg(
-        `${candidates.length} pregunta(s) creadas a partir de tu teoría${
-          textBatches.length > 1 ? ` en ${textBatches.length} lotes paralelos` : ""
-        }.`
+        allChunks.length > TRANCHE_SIZE
+          ? `${candidates.length} pregunta(s) creadas del tramo ${startIdx + 1}–${nextCursor} de ${allChunks.length}.`
+          : `${candidates.length} pregunta(s) creadas a partir de tu teoría${
+              textBatches.length > 1 ? ` en ${textBatches.length} lotes paralelos` : ""
+            }.`
       );
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -906,13 +1210,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           "Aún no hay apuntes de teoría con texto guardado. Sube un PDF de teoría primero."
         );
       }
-      const savedOfficialStyle =
-        sourceFiles.find((f) => f.role === "official" && f.styleSummary)
-          ?.styleSummary || "";
-      const avoidList = questions
-        .slice(-30)
-        .map((q) => `- [${q.concept}] ${q.prompt.slice(0, 80)}`)
-        .join("\n");
+      const savedOfficialStyle = getLatestOfficialStyle();
+      const avoidList = buildAvoidList(questions, 80, 110);
       const treeSchema = buildTreeSchemaText(blocks, topics);
       const figureCatalog = buildFigureCatalogText(figures);
 
@@ -1061,40 +1360,46 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   // FLUJO 2: PREGUNTAS TIPO TEST (Recortes del examen + Emparejar teoría)
   // =========================================================================
 
-  const handleChooseOfficialExam = async () => {
+  const handleChooseOfficialExam = async (isContinuation = false) => {
     if (!upload) return;
     setErrorMsg(null);
     setStatusMsg(null);
-    setTruncatedNotice(null);
     setCanRetry(false);
-    setOfficialCandidates([]);
-    setExtraCandidates([]);
-    setOfficialWarnings([]);
-    revokeCropUrls(examCropsRef.current);
-    setExamCrops([]);
-    lastRetryRef.current = () => handleChooseOfficialExam();
+    if (!isContinuation) {
+      setTruncatedNotice(null);
+      setCanContinueOfficial(false);
+      setOfficialCandidates([]);
+      setExtraCandidates([]);
+      setOfficialWarnings([]);
+      revokeCropUrls(examCropsRef.current);
+      setExamCrops([]);
+    }
+    lastRetryRef.current = () => handleChooseOfficialExam(isContinuation);
     const controller = startRequest();
 
     try {
       const treeSchema = buildTreeSchemaText(blocks, topics);
-      let detectedExamCrops: ReviewableFigureCrop[] = [];
+      let detectedExamCrops: ReviewableFigureCrop[] = isContinuation
+        ? examCropsRef.current
+        : [];
       let figWarning = "";
 
-      try {
-        detectedExamCrops = await detectAndCropPdfFigures(
-          upload,
-          "official",
-          controller.signal,
-          treeSchema
-        );
-      } catch (err) {
-        if (isAbortedError(err)) throw err;
-        figWarning =
-          "No se pudieron recortar las imágenes del examen en esta pasada; se ha continuado analizando las preguntas.";
+      if (scanOfficialFigures && !isContinuation) {
+        try {
+          detectedExamCrops = await detectAndCropPdfFigures(
+            upload,
+            "official",
+            controller.signal,
+            treeSchema
+          );
+        } catch (err) {
+          if (isAbortedError(err)) throw err;
+          figWarning =
+            "No se pudieron recortar las imágenes del examen en esta pasada; se ha continuado analizando las preguntas.";
+        }
+        if (controller.signal.aborted) return;
+        setExamCrops(detectedExamCrops);
       }
-      if (controller.signal.aborted) return;
-
-      setExamCrops(detectedExamCrops);
 
       const examFiguresCatalog = detectedExamCrops
         .map(
@@ -1108,12 +1413,22 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       const theoryFigureCatalog = buildFigureCatalogText(figures);
 
       setBusy(
-        "Analizando preguntas, vinculando imágenes de examen/teoría y clasificando por bloques…"
+        isContinuation
+          ? `Extrayendo siguientes preguntas del examen (llevas ${officialCandidates.length})…`
+          : scanOfficialFigures
+            ? "Analizando preguntas, vinculando imágenes de examen/teoría y clasificando por bloques…"
+            : "Extrayendo preguntas tipo test y clasificando por bloques…"
       );
-      const avoidList = questions
-        .slice(-30)
-        .map((q) => `- [${q.concept}] ${q.prompt.slice(0, 80)}`)
-        .join("\n");
+      const avoidList = buildAvoidList(questions, 80, 110);
+      const excludePrompts = isContinuation
+        ? Array.from(
+            new Set(
+              officialCandidates
+                .map((q) => q.prompt.replace(/\s+/g, " ").trim().slice(0, 160))
+                .filter(Boolean)
+            )
+          ).slice(-250)
+        : undefined;
 
       const extractRes = await generateQuestionsApi(
         {
@@ -1123,10 +1438,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           officialPct: 100,
           types: ["single", "tf", "multi"],
           difficulty: "exam",
-          includeStyleSummary: true,
+          includeStyleSummary: !isContinuation,
           treeSchema,
           chunksText: upload.text,
           avoidList,
+          excludePrompts,
           figureCatalog: theoryFigureCatalog,
           examFiguresCatalog,
           attachments: upload.attachments,
@@ -1134,12 +1450,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         controller.signal
       );
 
-      const extractedStyle = String(extractRes.styleSummary || "").trim();
-      const savedFile = await persistSourceFileIfNeeded(
-        upload,
-        "official",
-        extractedStyle
-      );
+      const extractedStyle =
+        String(extractRes.styleSummary || "").trim() || upload.styleSummary;
 
       const lookup: FigureLookupEntry[] = [
         ...detectedExamCrops.map((c) => ({
@@ -1162,24 +1474,29 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         })),
       ];
 
+      const existingForDup = isContinuation
+        ? [...questions, ...officialCandidates]
+        : questions;
+
       const { candidates, warnings } = validateAiQuestions(
         extractRes.questions,
         blocks,
         topics,
-        questions,
+        existingForDup,
         "official",
         "",
         "unclassified",
         lookup
       );
 
-      setUpload({
-        ...upload,
-        savedFile,
-        styleSummary: extractedStyle,
-      });
-
       if (candidates.length === 0) {
+        if (isContinuation) {
+          setCanContinueOfficial(false);
+          setTruncatedNotice(null);
+          setStatusMsg("No se encontraron más preguntas nuevas en el PDF.");
+          lastRetryRef.current = null;
+          return;
+        }
         setErrorMsg(
           `No se encontraron preguntas tipo test claras en este PDF. ${warnings.join(
             " · "
@@ -1189,16 +1506,49 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         return;
       }
 
+      // Evita registrar archivos vacíos (0 preguntas) si la extracción falla
+      const savedFile = await persistSourceFileIfNeeded(
+        upload,
+        "official",
+        extractedStyle
+      );
+
+      setUpload({
+        ...upload,
+        savedFile,
+        styleSummary: extractedStyle,
+      });
+
+      const nextOfficial = isContinuation
+        ? [...officialCandidates, ...candidates]
+        : candidates;
+
       if (extractRes.mayBeTruncated) {
+        setCanContinueOfficial(true);
         setTruncatedNotice(
-          "Este examen es largo y se han extraído las primeras 25 preguntas en esta pasada para asegurar rapidez. Si tiene más, divide el PDF y súbelo en una segunda parte."
+          `Este examen es largo (llevas ${nextOfficial.length} preguntas extraídas). Pulsa «Extraer siguientes 25 preguntas» para continuar sin repetirlas.`
         );
+      } else {
+        setCanContinueOfficial(false);
+        setTruncatedNotice(null);
       }
 
       lastRetryRef.current = null;
-      setOfficialCandidates(candidates);
-      setOfficialWarnings(figWarning ? [figWarning, ...warnings] : warnings);
-      setStep("official_choice");
+      setOfficialCandidates(nextOfficial);
+      setOfficialWarnings((prev) =>
+        isContinuation
+          ? [...prev, ...warnings]
+          : figWarning
+            ? [figWarning, ...warnings]
+            : warnings
+      );
+      if (isContinuation) {
+        setStatusMsg(
+          `Se han añadido ${candidates.length} pregunta(s) oficial(es) más (total: ${nextOfficial.length}).`
+        );
+      } else {
+        setStep("official_choice");
+      }
     } catch (err) {
       if (isAbortedError(err)) return;
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -1231,10 +1581,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         .filter(Boolean)
         .join("\n\n");
 
-      const avoidList = [...questions, ...officialCandidates]
-        .slice(-40)
-        .map((q) => `- [${q.concept}] ${q.prompt.slice(0, 80)}`)
-        .join("\n");
+      const avoidList = buildAvoidList(
+        [...questions, ...officialCandidates],
+        100,
+        110
+      );
 
       const res = await generateQuestionsApi(
         {
@@ -1249,7 +1600,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           chunksText: combinedContext,
           avoidList,
           figureCatalog: buildFigureCatalogText(figures),
-          attachments: upload.attachments,
+          // Evita reenviar el PDF binario completo cuando ya disponemos del texto extraído
+          attachments:
+            !upload.scannedOrSparse && upload.text.length > 300
+              ? []
+              : upload.attachments,
         },
         controller.signal
       );
@@ -1564,7 +1919,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
         {it.duplicateReason && (
           <p className="mt-2 text-xs font-medium text-[var(--accent-amber)]">
-            Duplicado exacto: {it.duplicateReason}
+            {isExtra ? "Pregunta muy similar" : "Duplicado exacto"}:{" "}
+            {it.duplicateReason}
           </p>
         )}
 
@@ -1623,30 +1979,110 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         )}
 
         <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-          {it.options.map((opt, oi) => (
-            <div key={oi} className="flex items-center gap-1.5 text-xs">
-              <span className="w-5 shrink-0 font-mono font-bold text-[var(--text-muted)]">
-                {it.type === "tf" ? (oi === 0 ? "V" : "F") : LETTERS[oi]}
-              </span>
+          {it.options.map((opt, oi) => {
+            const isCorrect = it.correctIndices.includes(oi);
+            return (
+              <div key={oi} className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  aria-pressed={isCorrect}
+                  title={
+                    isCorrect
+                      ? "Marcada como correcta (pulsa para cambiar)"
+                      : "Pulsa para marcar como respuesta correcta"
+                  }
+                  onClick={() =>
+                    updateCandidate(it.tempId, (q) => {
+                      if (q.type === "multi") {
+                        const set = new Set(q.correctIndices);
+                        if (set.has(oi)) {
+                          if (set.size > 1) set.delete(oi);
+                        } else {
+                          set.add(oi);
+                        }
+                        return {
+                          ...q,
+                          correctIndices: Array.from(set).sort((a, b) => a - b),
+                        };
+                      }
+                      return { ...q, correctIndices: [oi] };
+                    })
+                  }
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border font-mono text-xs font-bold transition-colors ${
+                    isCorrect
+                      ? "border-[var(--accent-ok)] bg-[var(--accent-ok)] text-[#0b1120]"
+                      : "border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] hover:border-[var(--accent-ok)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {it.type === "tf" ? (oi === 0 ? "V" : "F") : LETTERS[oi]}
+                </button>
+                <input
+                  type="text"
+                  value={opt}
+                  onChange={(e) =>
+                    updateCandidate(it.tempId, (q) => {
+                      const nextOpts = [...q.options];
+                      nextOpts[oi] = e.target.value;
+                      return { ...q, options: nextOpts };
+                    })
+                  }
+                  className={`min-h-[32px] flex-1 rounded-lg border px-2 text-xs ${
+                    isCorrect
+                      ? "border-[var(--accent-ok)] bg-[var(--accent-ok)]/10"
+                      : "border-[var(--border)] bg-[var(--surface2)]"
+                  }`}
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        <details className="mt-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface2)]/60 px-2.5 py-1.5 text-xs">
+          <summary className="cursor-pointer font-semibold text-[var(--text-muted)] hover:text-[var(--text)]">
+            Explicación y cita fuente
+            {it.sourceSection ? ` · ${it.sourceSection}` : ""}
+          </summary>
+          <div className="mt-2 space-y-2 pb-1">
+            <textarea
+              rows={2}
+              placeholder="Explicación de la respuesta correcta…"
+              value={it.explanation}
+              onChange={(e) =>
+                updateCandidate(it.tempId, (q) => ({
+                  ...q,
+                  explanation: e.target.value,
+                }))
+              }
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 text-xs"
+            />
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="text"
-                value={opt}
+                placeholder="Artículo, apartado o página"
+                value={it.sourceSection || ""}
                 onChange={(e) =>
-                  updateCandidate(it.tempId, (q) => {
-                    const nextOpts = [...q.options];
-                    nextOpts[oi] = e.target.value;
-                    return { ...q, options: nextOpts };
-                  })
+                  updateCandidate(it.tempId, (q) => ({
+                    ...q,
+                    sourceSection: e.target.value,
+                  }))
                 }
-                className={`min-h-[32px] flex-1 rounded-lg border px-2 text-xs ${
-                  it.correctIndices.includes(oi)
-                    ? "border-[var(--accent-ok)] bg-[var(--accent-ok)]/10"
-                    : "border-[var(--border)] bg-[var(--surface2)]"
-                }`}
+                className="min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Cita literal breve (opcional)"
+                value={it.sourceQuote || ""}
+                onChange={(e) =>
+                  updateCandidate(it.tempId, (q) => ({
+                    ...q,
+                    sourceQuote: e.target.value,
+                  }))
+                }
+                className="min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-xs"
               />
             </div>
-          ))}
-        </div>
+          </div>
+        </details>
       </div>
     );
   };
@@ -1708,6 +2144,41 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           )}
         </div>
 
+        {/* Cupo de IA por hora y por día */}
+        {quota && (
+          <div className="mt-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)]/70 px-3 py-2 text-[11px] text-[var(--text-muted)] tabular-nums">
+              <span>
+                Cupo de IA:{" "}
+                <strong className="text-[var(--text)]">
+                  {quota.hour.remaining}/{quota.hour.limit}
+                </strong>{" "}
+                disponibles esta hora ·{" "}
+                <strong className="text-[var(--text)]">
+                  {quota.day.remaining}/{quota.day.limit}
+                </strong>{" "}
+                hoy
+              </span>
+              <span>
+                Reinicio diario en {formatQuotaReset(quota.day.resetInSec)}
+              </span>
+            </div>
+            {quotaAlert && (
+              <div
+                role={quotaAlert.level === "error" ? "alert" : "status"}
+                className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  quotaAlert.level === "error"
+                    ? "border-[var(--accent-bad)] bg-[var(--accent-bad)]/10 text-[var(--accent-bad)]"
+                    : "border-[var(--accent-amber)]/60 bg-[var(--accent-amber)]/10 text-[var(--accent-amber)]"
+                }`}
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{quotaAlert.text}</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* PASO 1: Subida exclusiva PDF */}
         {step === "upload" && (
           <div className="mt-5 space-y-4">
@@ -1739,7 +2210,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 o pulsa para seleccionarlo desde tu dispositivo
               </p>
               <p className="mt-3 text-xs text-[var(--text-muted)]">
-                Solo archivos PDF · Máx. 12 MB
+                Solo archivos PDF · Máx. 20 MB · Hasta {MAX_PDF_TEXT_PAGES} páginas de texto
               </p>
               <input
                 ref={inputRef}
@@ -1793,6 +2264,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 Este PDF pesa más de 5 MB: en conexión móvil puede tardar un poco más en analizarse.
               </p>
             )}
+            {upload.pageCount > MAX_PDF_TEXT_PAGES && (
+              <p className="text-xs text-[var(--accent-amber)]">
+                Este PDF tiene {upload.pageCount} páginas; se han leído las primeras {MAX_PDF_TEXT_PAGES} para mantener fluidez. Si necesitas trabajar con las páginas restantes, divide el PDF.
+              </p>
+            )}
             {upload.scannedOrSparse && (
               <p className="text-xs text-[var(--accent-amber)]">
                 Este PDF parece escaneado o con poco texto seleccionable; se enviará completo a la IA para su lectura visual.
@@ -1803,42 +2279,57 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
         {/* PASO 2: Elegir rol del PDF */}
         {step === "choose_role" && upload && (
-          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <button
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={handleChooseTheory}
-              className="group flex flex-col items-start rounded-2xl border-2 border-[var(--border)] bg-[var(--surface2)] p-5 text-left transition-colors hover:border-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/5 disabled:opacity-50"
-            >
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]">
-                <BookOpen className="h-5 w-5" />
-              </div>
-              <h3 className="mt-3.5 text-base font-bold">Es teoría / apuntes</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                Detecta los bloques y temas, guarda el texto y recorta sus
-                gráficas, tablas o casos clínicos en tu biblioteca visual para
-                reutilizarlos en exámenes.
-              </p>
-            </button>
+          <div className="mt-5 space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={handleChooseTheory}
+                className="group flex flex-col items-start rounded-2xl border-2 border-[var(--border)] bg-[var(--surface2)] p-5 text-left transition-colors hover:border-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/5 disabled:opacity-50"
+              >
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]">
+                  <BookOpen className="h-5 w-5" />
+                </div>
+                <h3 className="mt-3.5 text-base font-bold">Es teoría / apuntes</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+                  Detecta los bloques y temas, guarda el texto y (si lo activas)
+                  recorta sus gráficas, tablas o casos clínicos para tu biblioteca
+                  visual.
+                </p>
+              </button>
 
-            <button
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => void handleChooseOfficialExam()}
-              className="group flex flex-col items-start rounded-2xl border-2 border-[var(--border)] bg-[var(--surface2)] p-5 text-left transition-colors hover:border-[var(--accent-violet)] hover:bg-[var(--accent-violet)]/5 disabled:opacity-50"
-            >
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent-violet)]/15 text-[var(--accent-violet)]">
-                <ClipboardCheck className="h-5 w-5" />
-              </div>
-              <h3 className="mt-3.5 text-base font-bold">
-                Son preguntas tipo test
-              </h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                Extrae las preguntas oficiales, recorta sus imágenes propias,
-                las vincula con figuras de tu teoría y añade gráficas con IA si
-                quieres preguntas extra.
-              </p>
-            </button>
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void handleChooseOfficialExam(false)}
+                className="group flex flex-col items-start rounded-2xl border-2 border-[var(--border)] bg-[var(--surface2)] p-5 text-left transition-colors hover:border-[var(--accent-violet)] hover:bg-[var(--accent-violet)]/5 disabled:opacity-50"
+              >
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent-violet)]/15 text-[var(--accent-violet)]">
+                  <ClipboardCheck className="h-5 w-5" />
+                </div>
+                <h3 className="mt-3.5 text-base font-bold">
+                  Son preguntas tipo test
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+                  Extrae las preguntas oficiales, permite corregir su clave antes
+                  de guardar y vincula imágenes si activas el escaneo opcional.
+                </p>
+              </button>
+            </div>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 py-2.5 text-xs sm:items-center">
+              <input
+                type="checkbox"
+                className="mt-0.5 sm:mt-0"
+                checked={scanOfficialFigures}
+                onChange={(e) => setScanOfficialFigures(e.target.checked)}
+              />
+              <span className="leading-relaxed">
+                <strong>Opcional (exámenes):</strong> escanear y recortar gráficas,
+                tablas o imágenes del PDF tipo test. Déjala desmarcada en PDFs de
+                solo texto (leyes, Derecho, apuntes) para ir mucho más rápido.
+              </span>
+            </label>
           </div>
         )}
 
@@ -1918,69 +2409,90 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       </span>
                     </div>
                     <div className="max-h-[380px] space-y-2.5 overflow-y-auto pr-1">
-                      {detectedTree.map((b, bi) => (
-                        <div
-                          key={bi}
-                          className={`rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 ${
-                            b.keep ? "" : "opacity-50"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={b.keep}
-                              onChange={(e) => {
-                                const next = [...detectedTree];
-                                next[bi] = { ...b, keep: e.target.checked };
-                                setDetectedTree(next);
-                              }}
-                            />
-                            <span
-                              className="h-2.5 w-2.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: b.colorHex || "#38BDF8" }}
-                            />
-                            <input
-                              type="text"
-                              value={b.name}
-                              onChange={(e) => {
-                                const next = [...detectedTree];
-                                next[bi] = { ...b, name: e.target.value };
-                                setDetectedTree(next);
-                              }}
-                              className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm font-semibold"
-                            />
+                      {detectedTree.map((b, bi) => {
+                        const isExistingBlock = Boolean(b.existingBlockId);
+                        return (
+                          <div
+                            key={bi}
+                            className={`rounded-xl border p-3 ${
+                              isExistingBlock
+                                ? "border-[var(--accent-amber)]/60 bg-[var(--accent-amber)]/5"
+                                : "border-[var(--border)] bg-[var(--surface)]"
+                            } ${b.keep || isExistingBlock ? "" : "opacity-50"}`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={b.keep}
+                                disabled={isExistingBlock}
+                                onChange={(e) => {
+                                  const next = [...detectedTree];
+                                  next[bi] = { ...b, keep: e.target.checked };
+                                  setDetectedTree(next);
+                                }}
+                              />
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: b.colorHex || "#38BDF8" }}
+                              />
+                              <input
+                                type="text"
+                                value={b.name}
+                                disabled={isExistingBlock}
+                                onChange={(e) => {
+                                  const next = [...detectedTree];
+                                  next[bi] = { ...b, name: e.target.value };
+                                  setDetectedTree(next);
+                                }}
+                                className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm font-semibold disabled:opacity-75"
+                              />
+                              {isExistingBlock && (
+                                <span className="rounded-md bg-[var(--accent-amber)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--accent-amber)] whitespace-nowrap">
+                                  Ya existe (sin duplicar)
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-2 space-y-1.5 pl-6">
+                              {b.topics.map((t, ti) => (
+                                <div key={ti} className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={t.keep}
+                                    disabled={Boolean(t.alreadyExists)}
+                                    onChange={(e) => {
+                                      const next = [...detectedTree];
+                                      const nextT = [...b.topics];
+                                      nextT[ti] = { ...t, keep: e.target.checked };
+                                      next[bi] = { ...b, topics: nextT };
+                                      setDetectedTree(next);
+                                    }}
+                                  />
+                                  <input
+                                    type="text"
+                                    value={t.name}
+                                    disabled={Boolean(t.alreadyExists)}
+                                    onChange={(e) => {
+                                      const next = [...detectedTree];
+                                      const nextT = [...b.topics];
+                                      nextT[ti] = { ...t, name: e.target.value };
+                                      next[bi] = { ...b, topics: nextT };
+                                      setDetectedTree(next);
+                                    }}
+                                    className={`min-h-[32px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs ${
+                                      t.alreadyExists ? "opacity-60 line-through" : ""
+                                    }`}
+                                  />
+                                  {t.alreadyExists && (
+                                    <span className="text-[11px] font-semibold text-[var(--accent-amber)] whitespace-nowrap">
+                                      Ya existe
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                          <div className="mt-2 space-y-1.5 pl-6">
-                            {b.topics.map((t, ti) => (
-                              <div key={ti} className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={t.keep}
-                                  onChange={(e) => {
-                                    const next = [...detectedTree];
-                                    const nextT = [...b.topics];
-                                    nextT[ti] = { ...t, keep: e.target.checked };
-                                    next[bi] = { ...b, topics: nextT };
-                                    setDetectedTree(next);
-                                  }}
-                                />
-                                <input
-                                  type="text"
-                                  value={t.name}
-                                  onChange={(e) => {
-                                    const next = [...detectedTree];
-                                    const nextT = [...b.topics];
-                                    nextT[ti] = { ...t, name: e.target.value };
-                                    next[bi] = { ...b, topics: nextT };
-                                    setDetectedTree(next);
-                                  }}
-                                  className="min-h-[32px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -2044,12 +2556,25 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               <button
                 type="button"
                 disabled={Boolean(busy)}
-                onClick={() => void handleGenerateFromCurrentTheory()}
+                onClick={() => void handleGenerateFromCurrentTheory(false)}
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
               >
                 <Sparkles className="h-4 w-4" />
                 <span>Generar preguntas desde esta teoría</span>
               </button>
+              {theoryChunkTotal > theoryChunkCursor && (
+                <button
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void handleGenerateFromCurrentTheory(true)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--accent-cyan)]/50 bg-[var(--accent-cyan)]/10 px-4 text-xs font-bold text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/20 disabled:opacity-50"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>
+                    Generar del siguiente tramo ({theoryChunkTotal - theoryChunkCursor} rest.)
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={Boolean(busy)}
@@ -2173,8 +2698,19 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             )}
 
             {truncatedNotice && (
-              <div className="rounded-xl border border-[var(--accent-amber)]/60 bg-[var(--accent-amber)]/10 px-3.5 py-2.5 text-xs text-[var(--accent-amber)]">
-                {truncatedNotice}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--accent-amber)]/60 bg-[var(--accent-amber)]/10 px-3.5 py-2.5 text-xs text-[var(--accent-amber)]">
+                <span className="min-w-0 flex-1">{truncatedNotice}</span>
+                {canContinueOfficial && upload && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busy)}
+                    onClick={() => void handleChooseOfficialExam(true)}
+                    className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent-amber)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--primary)] disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent-amber)]" />
+                    <span>Extraer siguientes 25 preguntas</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -2401,6 +2937,24 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             {theoryWarnings.length > 0 && (
               <div className="mt-3 rounded-xl border border-[var(--accent-amber)]/50 bg-[var(--accent-amber)]/10 px-3 py-2 text-xs text-[var(--accent-amber)]">
                 {theoryWarnings.slice(0, 3).join(" · ")}
+              </div>
+            )}
+
+            {theoryChunkTotal > theoryChunkCursor && upload && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan)]/10 px-3.5 py-2 text-xs">
+                <span className="text-[var(--text)]">
+                  Procesados <strong>{theoryChunkCursor}</strong> de{" "}
+                  <strong>{theoryChunkTotal}</strong> fragmentos de teoría.
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void handleGenerateFromCurrentTheory(true)}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 text-xs font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Generar del siguiente tramo</span>
+                </button>
               </div>
             )}
 

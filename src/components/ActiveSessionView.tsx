@@ -7,6 +7,7 @@ import {
   Flag,
   LogOut,
   RefreshCw,
+  RotateCcw,
   Star,
   X,
 } from "lucide-react";
@@ -29,6 +30,7 @@ interface ActiveSessionViewProps {
   onSelectOption: (optIdx: number) => void;
   onConfirmStudy: () => void;
   onBlank: () => void;
+  onRetryStudy?: () => void;
   onToggleFlag: () => void;
   onToggleMastered: () => void;
   onRegenProcedural: () => void;
@@ -51,6 +53,7 @@ export function ActiveSessionView({
   onSelectOption,
   onConfirmStudy,
   onBlank,
+  onRetryStudy,
   onToggleFlag,
   onToggleMastered,
   onRegenProcedural,
@@ -431,14 +434,14 @@ export function ActiveSessionView({
                 type="button"
                 disabled={locked}
                 onClick={() => onSelectOption(idx)}
-                className={`flex min-h-[52px] w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left text-sm transition-colors disabled:cursor-default ${classes}`}
+                className={`flex min-h-[46px] w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left text-[13px] transition-colors disabled:cursor-default sm:min-h-[52px] sm:gap-3 sm:px-3.5 sm:py-3 sm:text-sm ${classes}`}
               >
                 <span
                   className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border font-mono text-xs font-bold ${keyClasses}`}
                 >
                   {keyLabel}
                 </span>
-                <span className="flex-1 leading-relaxed">{opt}</span>
+                <span className="flex-1 leading-snug sm:leading-relaxed">{opt}</span>
                 {locked && isRight && (
                   <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-ok)]" />
                 )}
@@ -528,6 +531,17 @@ export function ActiveSessionView({
                 Ver solución
               </button>
             )}
+
+            {isStudy && checked && onRetryStudy && (
+              <button
+                type="button"
+                onClick={onRetryStudy}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 text-xs font-semibold text-[var(--accent-amber)] transition-colors hover:border-[var(--accent-amber)] whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reintentar</span>
+              </button>
+            )}
           </div>
 
           <button
@@ -557,7 +571,7 @@ export function ActiveSessionView({
             {buildEvLines(
               session.types,
               session.penalty,
-              defaultOptsCount,
+              q.type === "tf" ? defaultOptsCount : q.options.length,
               session.multiCriterion,
               session.partialFloor
             ).map((line, i) => (

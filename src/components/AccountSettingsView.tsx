@@ -195,7 +195,15 @@ export function AccountSettingsView({
                 max={10}
                 step={0.1}
                 value={passScore}
-                onChange={(e) => setPassScore(Number(e.target.value) || 5)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === "") {
+                    setPassScore(0);
+                    return;
+                  }
+                  const n = Number(raw);
+                  if (Number.isFinite(n)) setPassScore(Math.max(0, Math.min(10, n)));
+                }}
                 className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 font-mono text-sm tabular-nums"
               />
             </div>
@@ -287,7 +295,7 @@ export function AccountSettingsView({
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <h2 className="text-base font-bold">Copia de seguridad JSON</h2>
         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-          Exporta todas tus asignaturas, bloques, temas, preguntas, metadatos de archivos e historial. Al importar un archivo JSON podrás elegir entre fusionar o reemplazar los datos existentes.
+          Exporta todas tus asignaturas, bloques, temas, preguntas, metadatos de archivos e historial. Al importar un archivo JSON podrás elegir entre fusionar o reemplazar los datos existentes. Ten en cuenta que los recortes de imágenes de PDF guardados localmente en este dispositivo no se incluyen en el archivo JSON.
         </p>
 
         <div className="mt-4 flex flex-wrap gap-2">

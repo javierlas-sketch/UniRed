@@ -2,6 +2,8 @@ import { useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Edit3,
   FolderPlus,
@@ -11,6 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { normText } from "../lib/quizEngine";
 import type {
   Block,
   BlockDoc,
@@ -82,6 +85,22 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
   const [formPen, setFormPen] = useState(0.3333);
   const [formOpts, setFormOpts] = useState(4);
   const [formMix, setFormMix] = useState(50);
+
+  // Sección y bloques desplegables para ahorrar espacio vertical
+  const [blocksSectionOpen, setBlocksSectionOpen] = useState(false);
+  const [expandedBlockIds, setExpandedBlockIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [dupWarning, setDupWarning] = useState<string | null>(null);
+
+  const toggleBlockOpen = (blockId: string) => {
+    setExpandedBlockIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(blockId)) next.delete(blockId);
+      else next.add(blockId);
+      return next;
+    });
+  };
 
   const openSubjectModal = (target: Subject | "new") => {
     setEditingSubj(target);
@@ -251,79 +270,168 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
         </div>
       </section>
 
-      {/* Bloques y Temas */}
+      {/* Bloques y Temas (desplegable) */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold">Bloques y temas</h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              {activeSubject.name}
-            </p>
-          </div>
           <button
             type="button"
-            onClick={async () => {
-              const res = await askDialog({
-                title: "Nuevo bloque",
-                message: "Escribe el nombre del bloque o unidad:",
-                inputLabel: "Nombre del bloque",
-                inputPlaceholder: "Ej: Bloque 1 · Fundamentos",
-                confirmLabel: "Añadir bloque",
-              });
-              if (res.action === "confirm" && res.inputValue) {
-                const maxOrd = sortedBlocks.reduce(
-                  (m, b) => Math.max(m, b.orderIndex),
-                  0
-                );
-                await props.onAddBlock({
-                  name: res.inputValue,
-                  colorHex: DEFAULT_COLORS[sortedBlocks.length % DEFAULT_COLORS.length],
-                  orderIndex: maxOrd + 1,
-                });
-              }
-            }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 text-xs font-bold text-white hover:bg-[var(--primary-hover)] whitespace-nowrap"
+            aria-expanded={blocksSectionOpen}
+            onClick={() => setBlocksSectionOpen((prev) => !prev)}
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
           >
-            <FolderPlus className="h-4 w-4" />
-            <span>Añadir bloque</span>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)]">
+              {blocksSectionOpen ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold">
+                Bloques y temas
+              </h2>
+              <p className="truncate text-xs text-[var(--text-muted)] tabular-nums">
+                {activeSubject.name} · {sortedBlocks.length} bloque
+                {sortedBlocks.length === 1 ? "" : "s"} · {topics.length} tema
+                {topics.length === 1 ? "" : "s"}
+              </p>
+            </div>
           </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {blocksSectionOpen && sortedBlocks.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const allOpen = sortedBlocks.every((b) =>
+                    expandedBlockIds.has(b.id)
+                  );
+                  setExpandedBlockIds(
+                    allOpen ? new Set() : new Set(sortedBlocks.map((b) => b.id))
+                  );
+                }}
+                className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-xs font-semibold text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--text)] whitespace-nowrap"
+              >
+                {sortedBlocks.every((b) => expandedBlockIds.has(b.id))
+                  ? "Contraer todos"
+                  : "Expandir todos"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await askDialog({
+                  title: "Nuevo bloque",
+                  message: "Escribe el nombre del bloque o unidad:",
+                  inputLabel: "Nombre del bloque",
+                  inputPlaceholder: "Ej: Bloque 1 · Fundamentos",
+                  confirmLabel: "Añadir bloque",
+                });
+                if (res.action === "confirm" && res.inputValue) {
+                  const cleanName = res.inputValue.trim();
+                  const key = normText(cleanName);
+                  const exists = sortedBlocks.find(
+                    (b) => normText(b.name) === key
+                  );
+                  if (exists) {
+                    setDupWarning(
+                      `Ya existe un bloque llamado «${exists.name}». Usa un nombre distinto.`
+                    );
+                    setBlocksSectionOpen(true);
+                    return;
+                  }
+                  setDupWarning(null);
+                  const maxOrd = sortedBlocks.reduce(
+                    (m, b) => Math.max(m, b.orderIndex),
+                    0
+                  );
+                  await props.onAddBlock({
+                    name: cleanName,
+                    colorHex:
+                      DEFAULT_COLORS[sortedBlocks.length % DEFAULT_COLORS.length],
+                    orderIndex: maxOrd + 1,
+                  });
+                  setBlocksSectionOpen(true);
+                }
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 text-xs font-bold text-white hover:bg-[var(--primary-hover)] whitespace-nowrap"
+            >
+              <FolderPlus className="h-4 w-4" />
+              <span>Añadir bloque</span>
+            </button>
+          </div>
         </div>
 
-        {sortedBlocks.length === 0 ? (
-          <p className="mt-4 text-sm text-[var(--text-muted)]">
-            No hay bloques creados. Añade uno manualmente o usa la subpestaña{" "}
-            <strong>Archivos e IA</strong> para detectarlos desde tus apuntes.
-          </p>
-        ) : (
-          <div className="mt-4 space-y-4">
-            {sortedBlocks.map((blk, bi) => {
-              const bTopics = topics.filter((t) => t.blockId === blk.id);
-              const bCount = questions.filter((q) => q.blockId === blk.id).length;
-              return (
-                <div
-                  key={blk.id}
-                  className="rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <input
-                        type="color"
-                        aria-label={`Color de ${blk.name}`}
-                        value={blk.colorHex}
-                        onChange={(e) =>
-                          void props.onUpdateBlock(blk.id, {
-                            colorHex: e.target.value,
-                          })
-                        }
-                        className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent"
-                      />
-                      <span className="text-sm font-bold">{blk.name}</span>
-                      <span className="text-xs text-[var(--text-muted)] tabular-nums">
-                        {bCount} preg.
-                      </span>
-                    </div>
+        {dupWarning && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[var(--accent-amber)]/60 bg-[var(--accent-amber)]/10 px-3.5 py-2 text-xs text-[var(--accent-amber)]">
+            <span>{dupWarning}</span>
+            <button
+              type="button"
+              onClick={() => setDupWarning(null)}
+              className="shrink-0 p-1 hover:text-[var(--text)]"
+              aria-label="Cerrar aviso"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+        {blocksSectionOpen && (
+          sortedBlocks.length === 0 ? (
+            <p className="mt-4 border-t border-[var(--border-subtle)] pt-4 text-sm text-[var(--text-muted)]">
+              No hay bloques creados. Añade uno manualmente o usa la subpestaña{" "}
+              <strong>Archivos e IA</strong> para detectarlos desde tus apuntes.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
+              {sortedBlocks.map((blk, bi) => {
+                const bTopics = topics.filter((t) => t.blockId === blk.id);
+                const bCount = questions.filter((q) => q.blockId === blk.id).length;
+                const isOpen = expandedBlockIds.has(blk.id);
+                return (
+                  <div
+                    key={blk.id}
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface2)]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => toggleBlockOpen(blk.id)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        <span className="text-[var(--text-muted)]">
+                          {isOpen ? (
+                            <ChevronDown className="h-4 w-4 shrink-0" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 shrink-0" />
+                          )}
+                        </span>
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-full"
+                          style={{ backgroundColor: blk.colorHex }}
+                        />
+                        <span className="truncate text-sm font-bold">
+                          {blk.name}
+                        </span>
+                        <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">
+                          {bTopics.length} t. · {bCount} preg.
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="color"
+                            aria-label={`Color de ${blk.name}`}
+                            value={blk.colorHex}
+                            onChange={(e) =>
+                              void props.onUpdateBlock(blk.id, {
+                                colorHex: e.target.value,
+                              })
+                            }
+                            className="h-7 w-7 cursor-pointer rounded border-0 bg-transparent"
+                          />
                       <button
                         type="button"
                         disabled={bi === 0}
@@ -353,8 +461,21 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                             confirmLabel: "Guardar",
                           });
                           if (res.action === "confirm" && res.inputValue) {
+                            const cleanName = res.inputValue.trim();
+                            const exists = sortedBlocks.find(
+                              (b) =>
+                                b.id !== blk.id &&
+                                normText(b.name) === normText(cleanName)
+                            );
+                            if (exists) {
+                              setDupWarning(
+                                `Ya existe otro bloque llamado «${exists.name}».`
+                              );
+                              return;
+                            }
+                            setDupWarning(null);
                             await props.onUpdateBlock(blk.id, {
-                              name: res.inputValue,
+                              name: cleanName,
                             });
                           }
                         }}
@@ -373,7 +494,18 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                             confirmLabel: "Crear tema",
                           });
                           if (res.action === "confirm" && res.inputValue) {
-                            await props.onAddTopic(blk.id, res.inputValue);
+                            const cleanName = res.inputValue.trim();
+                            const exists = bTopics.find(
+                              (tp) => normText(tp.name) === normText(cleanName)
+                            );
+                            if (exists) {
+                              setDupWarning(
+                                `Ya existe un tema llamado «${exists.name}» dentro de «${blk.name}».`
+                              );
+                              return;
+                            }
+                            setDupWarning(null);
+                            await props.onAddTopic(blk.id, cleanName);
                           }
                         }}
                         className="min-h-[32px] rounded-lg bg-[var(--primary)] px-2.5 text-xs font-semibold text-white whitespace-nowrap"
@@ -400,9 +532,11 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         Borrar
                       </button>
                     </div>
+                      )}
                   </div>
 
-                  <div className="mt-3 divide-y divide-[var(--border-subtle)]">
+                  {isOpen && (
+                  <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] px-3.5 pb-2 pt-1">
                     {bTopics.length === 0 ? (
                       <p className="py-2 text-xs text-[var(--text-muted)]">
                         Sin temas en este bloque.
@@ -437,10 +571,20 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                     confirmLabel: "Guardar",
                                   });
                                   if (res.action === "confirm" && res.inputValue) {
-                                    await props.onRenameTopic(
-                                      t.id,
-                                      res.inputValue
+                                    const cleanName = res.inputValue.trim();
+                                    const exists = bTopics.find(
+                                      (tp) =>
+                                        tp.id !== t.id &&
+                                        normText(tp.name) === normText(cleanName)
                                     );
+                                    if (exists) {
+                                      setDupWarning(
+                                        `Ya existe otro tema llamado «${exists.name}» en «${blk.name}».`
+                                      );
+                                      return;
+                                    }
+                                    setDupWarning(null);
+                                    await props.onRenameTopic(t.id, cleanName);
                                   }
                                 }}
                                 className="min-h-[30px] rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-medium hover:border-[var(--primary)] whitespace-nowrap"
@@ -535,10 +679,12 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                       })
                     )}
                   </div>
+                  )}
                 </div>
               );
             })}
-          </div>
+            </div>
+          )
         )}
       </section>
 

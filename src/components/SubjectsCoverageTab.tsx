@@ -111,6 +111,12 @@ export function SubjectsCoverageTab({
         <div className="mt-6 space-y-5">
           {sortedBlocks.map((b) => {
             const bTopics = topics.filter((t) => t.blockId === b.id);
+            const topicIdSet = new Set(bTopics.map((t) => t.id));
+            const bUnclassifiedTopicQs = questions.filter(
+              (q) =>
+                q.blockId === b.id &&
+                (!q.topicId || q.topicId === "unclassified" || !topicIdSet.has(q.topicId))
+            );
             return (
               <div key={b.id} className="space-y-2.5">
                 <h3
@@ -119,7 +125,7 @@ export function SubjectsCoverageTab({
                 >
                   {b.name}
                 </h3>
-                {bTopics.length === 0 ? (
+                {bTopics.length === 0 && bUnclassifiedTopicQs.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)]">
                     Sin temas definidos.
                   </p>
@@ -152,11 +158,76 @@ export function SubjectsCoverageTab({
                         </div>
                       );
                     })}
+                    {bUnclassifiedTopicQs.length > 0 && (() => {
+                      const seen = bUnclassifiedTopicQs.filter(
+                        (q) => q.seenCount > 0 || q.mastered
+                      ).length;
+                      const mastered = bUnclassifiedTopicQs.filter(
+                        (q) => q.mastered
+                      ).length;
+                      const pct = Math.round(
+                        (seen / bUnclassifiedTopicQs.length) * 100
+                      );
+                      return (
+                        <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface2)] p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-[var(--text-muted)]">
+                              Sin tema asignado
+                            </span>
+                            <span className="font-mono text-[var(--text-muted)] tabular-nums">
+                              {seen}/{bUnclassifiedTopicQs.length} vistas · {mastered} dominadas ({pct}%)
+                            </span>
+                          </div>
+                          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--surface3)]">
+                            <div
+                              className="h-full bg-[var(--accent-amber)]"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
             );
           })}
+
+          {(() => {
+            const validBlockIds = new Set(sortedBlocks.map((b) => b.id));
+            const noBlockQs = questions.filter(
+              (q) => !q.blockId || !validBlockIds.has(q.blockId)
+            );
+            if (noBlockQs.length === 0) return null;
+            const seen = noBlockQs.filter(
+              (q) => q.seenCount > 0 || q.mastered
+            ).length;
+            const mastered = noBlockQs.filter((q) => q.mastered).length;
+            const pct = Math.round((seen / noBlockQs.length) * 100);
+            return (
+              <div className="space-y-2.5">
+                <h3 className="text-sm font-bold text-[var(--accent-amber)]">
+                  Sin bloque asignado
+                </h3>
+                <div className="rounded-xl border border-dashed border-[var(--accent-amber)]/50 bg-[var(--surface2)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[var(--text-muted)]">
+                      Preguntas por clasificar
+                    </span>
+                    <span className="font-mono text-[var(--text-muted)] tabular-nums">
+                      {seen}/{noBlockQs.length} vistas · {mastered} dominadas ({pct}%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--surface3)]">
+                    <div
+                      className="h-full bg-[var(--accent-amber)]"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </section>
 

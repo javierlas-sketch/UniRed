@@ -78,7 +78,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime = "image/webp", quality = 
 
 export async function extractPdfText(
   file: File,
-  maxPages = 120,
+  maxPages = 500,
   onProgress?: (page: number, total: number) => void
 ): Promise<PdfExtractionResult> {
   const { loadingTask, doc } = await openPdfDocument(file);
@@ -144,7 +144,7 @@ export async function renderPdfPagePreviews(
     onProgress?: (done: number, total: number) => void;
   } = {}
 ): Promise<PdfPagePreview[]> {
-  const maxPages = options.maxPages ?? 18;
+  const maxPages = options.maxPages ?? 32;
   const maxDimension = options.maxDimension ?? 1024;
   const quality = options.quality ?? 0.72;
   const { loadingTask, doc } = await openPdfDocument(file);

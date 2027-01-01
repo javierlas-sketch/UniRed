@@ -22,7 +22,7 @@ const ALLOWED_PAGE_IMAGE_MIMES = new Set([
   "image/webp",
 ]);
 const MAX_ATTACHMENTS = 5;
-const MAX_ATTACHMENT_BASE64_LEN = 16 * 1024 * 1024;
+const MAX_ATTACHMENT_BASE64_LEN = 28 * 1024 * 1024;
 const OFFICIAL_EXTRACTION_CAP = 25;
 
 // Cargar metadatos públicos del proyecto Firebase (sin secretos de servidor)
@@ -238,6 +238,21 @@ async function requireFirebaseAuth(
 // Límite de peticiones (en memoria, por IP y por usuario)
 // =========================================================================
 
+function parsePositiveIntEnv(
+  name: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const raw = Number(process.env[name]);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(raw)));
+}
+
+const AI_MINUTE_LIMIT = parsePositiveIntEnv("AI_MINUTE_LIMIT", 18, 5, 120);
+const AI_HOUR_LIMIT = parsePositiveIntEnv("AI_HOUR_LIMIT", 120, 10, 2000);
+const AI_DAILY_LIMIT = parsePositiveIntEnv("AI_DAILY_LIMIT", 300, 20, 5000);
+
 class SlidingWindowLimiter {
   private buckets = new Map<string, number[]>();
   private lastPruneMs = Date.now();
@@ -247,21 +262,51 @@ class SlidingWindowLimiter {
     private readonly windowMs: number
   ) {}
 
-  check(key: string): { allowed: boolean; retryAfterSec: number } {
+  peek(key: string): {
+    allowed: boolean;
+    used: number;
+    limit: number;
+    remaining: number;
+    retryAfterSec: number;
+  } {
     const now = Date.now();
     if (now - this.lastPruneMs > Math.max(this.windowMs, 60_000)) {
       this.prune(now);
     }
     const cutoff = now - this.windowMs;
     const arr = (this.buckets.get(key) || []).filter((ts) => ts > cutoff);
-    if (arr.length >= this.maxRequests) {
-      const oldest = arr[0];
-      const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
-      this.buckets.set(key, arr);
-      return { allowed: false, retryAfterSec };
-    }
+    if (arr.length > 0) this.buckets.set(key, arr);
+    else this.buckets.delete(key);
+
+    const used = arr.length;
+    const remaining = Math.max(0, this.maxRequests - used);
+    const retryAfterSec =
+      used > 0
+        ? Math.max(1, Math.ceil((arr[0] + this.windowMs - now) / 1000))
+        : 0;
+    return {
+      allowed: used < this.maxRequests,
+      used,
+      limit: this.maxRequests,
+      remaining,
+      retryAfterSec,
+    };
+  }
+
+  record(key: string) {
+    const now = Date.now();
+    const cutoff = now - this.windowMs;
+    const arr = (this.buckets.get(key) || []).filter((ts) => ts > cutoff);
     arr.push(now);
     this.buckets.set(key, arr);
+  }
+
+  check(key: string): { allowed: boolean; retryAfterSec: number } {
+    const state = this.peek(key);
+    if (!state.allowed) {
+      return { allowed: false, retryAfterSec: state.retryAfterSec };
+    }
+    this.record(key);
     return { allowed: true, retryAfterSec: 0 };
   }
 
@@ -276,9 +321,107 @@ class SlidingWindowLimiter {
   }
 }
 
+class DailyQuotaLimiter {
+  private counts = new Map<string, number>();
+  private lastDateKey = "";
+
+  constructor(private readonly maxPerDay: number) {}
+
+  private currentUtcWindow(): { dateKey: string; resetInSec: number } {
+    const now = new Date();
+    const dateKey = now.toISOString().slice(0, 10);
+    const nextUtcMidnight = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() + 1,
+      0,
+      0,
+      0
+    );
+    const resetInSec = Math.max(
+      1,
+      Math.ceil((nextUtcMidnight - now.getTime()) / 1000)
+    );
+    if (this.lastDateKey && this.lastDateKey !== dateKey) {
+      const prefix = `${dateKey}:`;
+      for (const k of this.counts.keys()) {
+        if (!k.startsWith(prefix)) this.counts.delete(k);
+      }
+    }
+    this.lastDateKey = dateKey;
+    return { dateKey, resetInSec };
+  }
+
+  peek(uid: string): {
+    allowed: boolean;
+    used: number;
+    limit: number;
+    remaining: number;
+    resetInSec: number;
+    dateKey: string;
+  } {
+    const { dateKey, resetInSec } = this.currentUtcWindow();
+    const key = `${dateKey}:${uid}`;
+    const used = this.counts.get(key) || 0;
+    const remaining = Math.max(0, this.maxPerDay - used);
+    return {
+      allowed: used < this.maxPerDay,
+      used,
+      limit: this.maxPerDay,
+      remaining,
+      resetInSec,
+      dateKey,
+    };
+  }
+
+  record(uid: string) {
+    const { dateKey } = this.currentUtcWindow();
+    const key = `${dateKey}:${uid}`;
+    this.counts.set(key, (this.counts.get(key) || 0) + 1);
+  }
+}
+
 const ipLimiter = new SlidingWindowLimiter(50, 60_000); // 50 req/min por IP
-const uidMinuteLimiter = new SlidingWindowLimiter(18, 60_000); // 18 req/min por usuario
-const uidHourLimiter = new SlidingWindowLimiter(120, 60 * 60_000); // 120 req/hora por usuario
+const uidMinuteLimiter = new SlidingWindowLimiter(AI_MINUTE_LIMIT, 60_000);
+const uidHourLimiter = new SlidingWindowLimiter(AI_HOUR_LIMIT, 60 * 60_000);
+const uidDailyLimiter = new DailyQuotaLimiter(AI_DAILY_LIMIT);
+
+function buildQuotaSnapshot(uid: string) {
+  const minute = uidMinuteLimiter.peek(uid);
+  const hour = uidHourLimiter.peek(uid);
+  const day = uidDailyLimiter.peek(uid);
+  return {
+    minute: {
+      used: minute.used,
+      limit: minute.limit,
+      remaining: minute.remaining,
+      resetInSec: minute.retryAfterSec,
+    },
+    hour: {
+      used: hour.used,
+      limit: hour.limit,
+      remaining: hour.remaining,
+      resetInSec: hour.retryAfterSec,
+    },
+    day: {
+      used: day.used,
+      limit: day.limit,
+      remaining: day.remaining,
+      resetInSec: day.resetInSec,
+      dateKey: day.dateKey,
+    },
+  };
+}
+
+function setQuotaHeaders(res: express.Response, uid: string) {
+  const q = buildQuotaSnapshot(uid);
+  res.setHeader("X-RateLimit-Hour-Limit", String(q.hour.limit));
+  res.setHeader("X-RateLimit-Hour-Remaining", String(q.hour.remaining));
+  res.setHeader("X-RateLimit-Hour-Reset", String(q.hour.resetInSec));
+  res.setHeader("X-RateLimit-Day-Limit", String(q.day.limit));
+  res.setHeader("X-RateLimit-Day-Remaining", String(q.day.remaining));
+  res.setHeader("X-RateLimit-Day-Reset", String(q.day.resetInSec));
+}
 
 function rateLimitPreAuth(
   req: express.Request,
@@ -304,8 +447,9 @@ function rateLimitPostAuth(
   next: express.NextFunction
 ) {
   const uid = req.authUid || "unknown";
-  const minChk = uidMinuteLimiter.check(uid);
+  const minChk = uidMinuteLimiter.peek(uid);
   if (!minChk.allowed) {
+    setQuotaHeaders(res, uid);
     res.setHeader("Retry-After", String(minChk.retryAfterSec));
     res.status(429).json({
       error: `Has enviado varias solicitudes seguidas. Espera ${minChk.retryAfterSec}s antes de volver a analizar.`,
@@ -313,15 +457,32 @@ function rateLimitPostAuth(
     });
     return;
   }
-  const hourChk = uidHourLimiter.check(uid);
+  const hourChk = uidHourLimiter.peek(uid);
   if (!hourChk.allowed) {
+    setQuotaHeaders(res, uid);
     res.setHeader("Retry-After", String(hourChk.retryAfterSec));
+    const mins = Math.max(1, Math.ceil(hourChk.retryAfterSec / 60));
     res.status(429).json({
-      error: "Has alcanzado el límite horario de análisis con IA. Inténtalo de nuevo más tarde.",
+      error: `Has alcanzado el límite horario de ${hourChk.limit} solicitudes de IA. Podrás continuar en aprox. ${mins} min.`,
       code: "RATE_LIMITED_HOUR",
     });
     return;
   }
+  const dayChk = uidDailyLimiter.peek(uid);
+  if (!dayChk.allowed) {
+    setQuotaHeaders(res, uid);
+    res.setHeader("Retry-After", String(dayChk.resetInSec));
+    res.status(429).json({
+      error: `Has alcanzado tu cupo diario de ${dayChk.limit} solicitudes de IA. Se restablecerá automáticamente mañana (medianoche UTC).`,
+      code: "RATE_LIMITED_DAY",
+    });
+    return;
+  }
+
+  uidMinuteLimiter.record(uid);
+  uidHourLimiter.record(uid);
+  uidDailyLimiter.record(uid);
+  setQuotaHeaders(res, uid);
   next();
 }
 
@@ -709,7 +870,7 @@ function sanitizeAttachments(
     }
     if (att.base64.length === 0 || att.base64.length > MAX_ATTACHMENT_BASE64_LEN) {
       throw Object.assign(
-        new Error("El archivo PDF supera el tamaño máximo permitido (máx. 12 MB)."),
+        new Error("El archivo PDF supera el tamaño máximo permitido (máx. 20 MB)."),
         { status: 413, code: "PAYLOAD_TOO_LARGE" }
       );
     }
@@ -776,8 +937,8 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Permitir adjuntos PDF/imagen en base64 de tamaño razonable
-app.use(express.json({ limit: "18mb" }));
+// Permitir adjuntos PDF/imagen en base64 (hasta ~20 MB de PDF binario)
+app.use(express.json({ limit: "30mb" }));
 
 // Manejador de payload demasiado grande / JSON inválido
 app.use(
@@ -790,7 +951,7 @@ app.use(
     if (err?.type === "entity.too.large" || err?.status === 413) {
       res.status(413).json({
         error:
-          "El archivo supera el límite permitido por el servidor (máx. 12 MB aprox.). Divide el documento o pega el texto por partes.",
+          "El archivo supera el límite permitido por el servidor (máx. 20 MB aprox.). Divide el PDF en partes más pequeñas.",
         code: "PAYLOAD_TOO_LARGE",
       });
       return;
@@ -809,6 +970,18 @@ app.use(
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, aiConfigured: Boolean(process.env.GEMINI_API_KEY) });
 });
+
+// Consulta de cupo de IA del usuario (sin descontar solicitudes)
+app.get(
+  "/api/ai/quota",
+  rateLimitPreAuth,
+  requireFirebaseAuth,
+  (req: AuthedRequest, res) => {
+    const uid = req.authUid || "unknown";
+    setQuotaHeaders(res, uid);
+    res.json(buildQuotaSnapshot(uid));
+  }
+);
 
 // Proteger todas las rutas de IA con autenticación Google/Firebase y límites de tráfico
 app.use("/api/ai", rateLimitPreAuth, requireFirebaseAuth, rateLimitPostAuth);
@@ -916,7 +1089,7 @@ Cada tema debe incluir un nombre concreto y una descripción breve (1 frase).${
     // Si hay adjunto binario o texto corto, una sola llamada rápida
     const textBatches =
       safeAttachments.length === 0 && fullText.length > 16000
-        ? splitTextIntoBatches(fullText, 12000, 4)
+        ? splitTextIntoBatches(fullText, 14000, 8)
         : [condenseTextForStructure(fullText, 18000)];
 
     let mergedBlocks: Array<{
@@ -941,10 +1114,10 @@ Cada tema debe incluir un nombre concreto y una descripción breve (1 frase).${
       }
       mergedBlocks = mergeDetectedBlocks([blocksRaw]);
     } else {
-      // Procesamiento por lotes en paralelo (concurrencia máxima 3)
+      // Procesamiento por lotes en paralelo (concurrencia máxima 4)
       const settled = await runWithConcurrency(
         textBatches,
-        3,
+        4,
         (chunkText, idx) =>
           runBatch(chunkText, [], `Parte ${idx + 1} de ${textBatches.length}`)
       );
@@ -1065,7 +1238,7 @@ app.post("/api/ai/detect-figures", async (req, res) => {
     }
 
     const cleanPages: Array<{ pageNumber: number; mimeType: string; base64: string }> = [];
-    for (const rawPage of pages.slice(0, 18)) {
+    for (const rawPage of pages.slice(0, 32)) {
       const p = rawPage as { pageNumber?: unknown; mimeType?: unknown; base64?: unknown };
       const pageNumber = Number(p?.pageNumber);
       const mimeType = String(p?.mimeType || "image/jpeg").trim().toLowerCase();
@@ -1259,7 +1432,7 @@ Si una página no contiene ninguna figura académica relevante, no inventes ning
       }
     }
 
-    sendJsonGzipped(req, res, 200, { figures: out.slice(0, 32) });
+    sendJsonGzipped(req, res, 200, { figures: out.slice(0, 64) });
   } catch (err) {
     const { status, code, message } = formatAiError(err);
     res.status(status).json({ error: message, code });
@@ -1282,6 +1455,7 @@ app.post("/api/ai/generate-questions", async (req, res) => {
       treeSchema,
       chunksText,
       avoidList,
+      excludePrompts,
       figureCatalog,
       examFiguresCatalog,
       attachments,
@@ -1300,7 +1474,13 @@ app.post("/api/ai/generate-questions", async (req, res) => {
     const safeName = String(subjectName || "Asignatura").slice(0, 120);
     const safeTree = String(treeSchema || "").slice(0, 10000);
     const safeChunks = String(chunksText || "").slice(0, 26000);
-    const safeAvoid = String(avoidList || "").slice(0, 8000);
+    const safeAvoid = String(avoidList || "").slice(0, 20000);
+    const safeExcludePrompts: string[] = Array.isArray(excludePrompts)
+      ? excludePrompts
+          .map((p) => String(p || "").trim().slice(0, 160))
+          .filter(Boolean)
+          .slice(-250)
+      : [];
     const safeStyle = String(styleSummary || "").slice(0, 1200);
     const safeFigCatalog = String(figureCatalog || "").slice(0, 6000);
     const safeExamFigs = String(examFiguresCatalog || "").slice(0, 4000);
@@ -1334,9 +1514,13 @@ app.post("/api/ai/generate-questions", async (req, res) => {
     let taskLine = "";
     if (role === "official") {
       if (mode === "official") {
+        const contClause =
+          safeExcludePrompts.length > 0
+            ? ` CONTINUACIÓN: ya se han extraído ${safeExcludePrompts.length} preguntas (listadas abajo en YA EXTRAÍDAS). OMÍTELAS todas y extrae las SIGUIENTES preguntas que aparezcan después en el documento sin repetir ninguna.`
+            : "";
         taskLine = safeCount
-          ? `EXTRAE literalmente hasta ${safeCount} preguntas tipo test del documento PDF adjunto con sus respuestas correctas verificadas y una explicación clara en español. Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`
-          : `EXTRAE literalmente todas las preguntas tipo test completas y claras que aparezcan en el documento PDF adjunto (hasta un máximo de ${OFFICIAL_EXTRACTION_CAP} para mantener una respuesta rápida), con sus respuestas correctas verificadas y una explicación clara en español. Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`;
+          ? `EXTRAE literalmente hasta ${safeCount} preguntas tipo test del documento PDF adjunto con sus respuestas correctas verificadas y una explicación clara en español.${contClause} Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`
+          : `EXTRAE literalmente todas las preguntas tipo test completas y claras que aparezcan en el documento PDF adjunto (hasta un máximo de ${OFFICIAL_EXTRACTION_CAP} por tanda para mantener una respuesta rápida), con sus respuestas correctas verificadas y una explicación clara en español.${contClause} Si dos preguntas se parecen pero cambian datos, cifras, escenarios u opciones, CONSERVA AMBAS; solo omite duplicados 100% idénticos. Usa origin="official".`;
       } else if (mode === "mixed") {
         const pct = Math.max(0, Math.min(100, Number(officialPct) || 50));
         taskLine = safeCount
@@ -1368,8 +1552,16 @@ app.post("/api/ai/generate-questions", async (req, res) => {
     const visualInstructions = `
 CONTENIDO VISUAL (RECORTES DE PDF Y GRÁFICAS/TABLAS IA):
 - Si una pregunta oficial o generada se refiere a una figura, gráfica, tabla o caso clínico del PDF de examen actual (listadas abajo) o de la Biblioteca visual de teoría, pon su ID exacto en "matchedFigureId".
-- Si una pregunta nueva/variante (origin="variant" o "extra") implica interpretar datos numéricos, comparar magnitudes, leer una curva o un cuadro clínico/tabla y NO hay una figura exacta que reutilizar, incluye "generatedVisual" con un gráfico ("chart": chartKind "bar"|"line"|"scatter") o tabla ("table") con valores coherentes, ejes etiquetados y unidades exactas. Asegúrate de que el enunciado y la explicación coincidan exactamente con esos números.
+- Si una pregunta nueva/variante (origin="variant" o "extra") exige realmente interpretar datos numéricos continuos, leer una curva/distribución o comparar un cuadro clínico/tabla multidimensional y NO hay una figura exacta que reutilizar, incluye "generatedVisual" con un gráfico ("chart": chartKind "bar"|"line"|"scatter") o tabla ("table") con valores coherentes, ejes etiquetados y unidades exactas.
+- NO generes gráficas ni tablas artificiales para preguntas puramente textuales o jurídicas (por ejemplo: mayorías parlamentarias como 3/5 o 2/3, plazos legales simples o listas breves de requisitos).
 - Si la pregunta NO necesita apoyo visual, deja "matchedFigureId" como "" y omite "generatedVisual".`;
+
+    const excludeBlock =
+      safeExcludePrompts.length > 0
+        ? `\nYA EXTRAÍDAS EN TANDAS ANTERIORES (OMITIR Y CONTINUAR DESPUÉS DE ELLAS):\n${safeExcludePrompts
+            .map((p, i) => `${i + 1}. ${p}`)
+            .join("\n")}\n`
+        : "";
 
     const prompt = `Eres un profesor universitario riguroso creando un banco de preguntas tipo test en español para "${safeName}".
 
@@ -1381,7 +1573,7 @@ ${safeTree || 'Sin árbol previo: usa blockId="" y topicId="unclassified" y clas
 ${safeExamFigs ? `\nFIGURAS RECORTADAS DE ESTE PDF DE EXAMEN (prioridad si la pregunta pertenece a ellas):\n${safeExamFigs}\n` : ""}
 ${safeFigCatalog ? `\nBIBLIOTECA VISUAL DE LA TEORÍA GUARDADA (usa matchedFigureId si la pregunta pide o referencia alguna figura/caso clínico/gráfica de la teoría):\n${safeFigCatalog}\n` : ""}
 ${visualInstructions}
-${safeAvoid ? `\nANTI-REPETICIÓN (NO repetir ni reformular estos conceptos/enunciados):\n${safeAvoid}\n` : ""}
+${excludeBlock}${safeAvoid ? `\nANTI-REPETICIÓN (NO repetir ni reformular estos conceptos/enunciados):\n${safeAvoid}\n` : ""}
 ${safeChunks ? `\nMATERIAL DE REFERENCIA:\n${safeChunks}\n` : ""}
 
 Reglas estrictas:

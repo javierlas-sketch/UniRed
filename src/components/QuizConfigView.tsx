@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   BookOpen,
   History,
   Play,
@@ -347,6 +348,8 @@ export function QuizConfigView({
   onGoToFiles,
   onNotify,
 }: QuizConfigViewProps) {
+  const [selectedMode, setSelectedMode] = useState<"exam" | "study" | null>(null);
+
   // Estado Examen
   const [exScope, setExScope] = useState<ScopeSelection>({
     mode: "all",
@@ -552,10 +555,103 @@ export function QuizConfigView({
         </div>
       )}
 
-      <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-2">
-        {/* MODO EXAMEN REAL */}
-        <section className="flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <div className="space-y-4">
+      {selectedMode === null ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setSelectedMode("exam")}
+            className="group flex flex-col items-start justify-between rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] p-5 text-left transition-colors hover:border-[var(--accent-amber)] hover:bg-[var(--accent-amber)]/5 sm:p-6"
+          >
+            <div>
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent-amber)]/15 text-[var(--accent-amber)]">
+                <Target className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-lg font-bold">Modo Examen Real</h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)] sm:text-sm">
+                Corrección diferida, cronómetro, paleta con banderas de revisión y nota sobre 10.
+              </p>
+            </div>
+            <div className="mt-5 flex w-full items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-xs">
+              <span className="font-mono text-[var(--text-muted)] tabular-nums">
+                {exCount} preg. · {exTime === 0 ? "Sin lím." : `${exTime} min`} ·{" "}
+                {formatPenalty(exPenalty)}
+              </span>
+              <span className="font-bold text-[var(--accent-amber)] group-hover:translate-x-0.5 transition-transform">
+                Configurar →
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSelectedMode("study")}
+            className="group flex flex-col items-start justify-between rounded-2xl border-2 border-[var(--border)] bg-[var(--surface)] p-5 text-left transition-colors hover:border-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/5 sm:p-6"
+          >
+            <div>
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]">
+                <BookOpen className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-lg font-bold">Modo Estudio</h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)] sm:text-sm">
+                Feedback inmediato, explicación con cita teórica, dominadas y opción de reintentar.
+              </p>
+            </div>
+            <div className="mt-5 flex w-full items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-xs">
+              <span className="font-mono text-[var(--text-muted)] tabular-nums">
+                {stLen === 0 ? "Continuo (∞)" : `${stLen} preg.`} ·{" "}
+                {formatPenalty(stPenalty)}
+              </span>
+              <span className="font-bold text-[var(--accent-cyan)] group-hover:translate-x-0.5 transition-transform">
+                Configurar →
+              </span>
+            </div>
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedMode(null)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--primary)] hover:text-[var(--text)]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Cambiar tipo de test</span>
+            </button>
+
+            <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setSelectedMode("exam")}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-3 font-semibold transition-colors ${
+                  selectedMode === "exam"
+                    ? "bg-[var(--accent-amber)]/15 text-[var(--accent-amber)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                }`}
+              >
+                <Target className="h-3.5 w-3.5" />
+                <span>Examen Real</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedMode("study")}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-3 font-semibold transition-colors ${
+                  selectedMode === "study"
+                    ? "bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Modo Estudio</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mx-auto w-full max-w-3xl">
+            {/* MODO EXAMEN REAL */}
+            {selectedMode === "exam" && (
+              <section className="flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
+                <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -802,8 +898,10 @@ export function QuizConfigView({
             <span>Empezar Examen Real</span>
           </button>
         </section>
+            )}
 
         {/* MODO ESTUDIO */}
+        {selectedMode === "study" && (
         <section className="flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
@@ -1044,7 +1142,10 @@ export function QuizConfigView({
             <span>Empezar Modo Estudio</span>
           </button>
         </section>
-      </div>
+        )}
+          </div>
+        </div>
+      )}
 
       {/* Historial de exámenes */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
