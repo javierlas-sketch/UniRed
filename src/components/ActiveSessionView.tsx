@@ -13,10 +13,12 @@ import {
 } from "lucide-react";
 import {
   buildEvLines,
+  formatScoreResultLabel,
   formatScoreSigned,
   getProceduralByFamily,
   scoreQuestion,
 } from "../lib/quizEngine";
+import { formatDecimal, useLanguage } from "../i18n";
 import { QuestionVisual } from "./QuestionVisual";
 import type { Block, QuizSession, Topic } from "../types";
 
@@ -63,6 +65,7 @@ export function ActiveSessionView({
   onFinish,
   onQuit,
 }: ActiveSessionViewProps) {
+  const { lang, tr } = useLanguage();
   const q = session.items[session.index];
   const isExam = session.mode === "exam";
   const isStudy = !isExam;
@@ -100,7 +103,7 @@ export function ActiveSessionView({
         if (!checked && selected.length > 0) onConfirmStudy();
         else if (checked) onNext();
       } else if (q.type === "tf") {
-        if (k === "1" || k === "v") onSelectOption(0);
+        if (k === "1" || k === "v" || k === "t") onSelectOption(0);
         else if (k === "2" || k === "f") onSelectOption(1);
       } else {
         const num = Number(k);
@@ -178,7 +181,7 @@ export function ActiveSessionView({
                 isExam ? "text-[var(--accent-amber)]" : "text-[var(--accent-cyan)]"
               }`}
             >
-              {isExam ? "Examen Real" : "Modo Estudio"}
+              {isExam ? tr("Examen Real", "Real Exam") : tr("Modo Estudio", "Study Mode")}
             </span>
             <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
             <span className="font-mono font-semibold tabular-nums text-[var(--text)]">
@@ -186,7 +189,7 @@ export function ActiveSessionView({
             </span>
             <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
             <span style={{ color: block?.colorHex || "var(--accent-amber)" }} className="font-semibold">
-              {block ? block.name : "Sin clasificar"}
+              {block ? block.name : tr("Sin clasificar", "Unclassified")}
             </span>
             {topic && (
               <>
@@ -197,20 +200,20 @@ export function ActiveSessionView({
             <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
             <span className="text-[var(--text-muted)]">
               {q.type === "tf"
-                ? "V/F"
+                ? tr("V/F", "T/F")
                 : q.type === "multi"
-                  ? "Múltiple"
-                  : "Única"}
+                  ? tr("Múltiple", "Multiple")
+                  : tr("Única", "Single")}
             </span>
             <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
             <span className="text-[var(--text-muted)]">
               {q.isProcedural
                 ? "Procedural ∞"
                 : q.origin === "official"
-                  ? "Oficial"
+                  ? tr("Oficial", "Official")
                   : q.origin === "extra"
                     ? "Extra"
-                    : "Variante"}
+                    : tr("Variante", "Variant")}
             </span>
           </div>
 
@@ -242,7 +245,9 @@ export function ActiveSessionView({
               >
                 <Flag className="h-3.5 w-3.5" />
                 <span>
-                  {session.flagged[session.index] ? "Marcada" : "Revisar"}
+                  {session.flagged[session.index]
+                    ? tr("Marcada", "Flagged")
+                    : tr("Revisar", "Flag")}
                 </span>
               </button>
             )}
@@ -258,7 +263,7 @@ export function ActiveSessionView({
                 }`}
               >
                 <Star className={`h-3.5 w-3.5 ${q.mastered ? "fill-current" : ""}`} />
-                <span>{q.mastered ? "Dominada" : "Dominar"}</span>
+                <span>{q.mastered ? tr("Dominada", "Mastered") : tr("Dominar", "Master")}</span>
               </button>
             )}
 
@@ -269,7 +274,7 @@ export function ActiveSessionView({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--primary)] whitespace-nowrap"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Otra variante</span>
+                <span>{tr("Otra variante", "New variant")}</span>
               </button>
             )}
 
@@ -278,13 +283,13 @@ export function ActiveSessionView({
               onClick={onFinish}
               className="inline-flex min-h-[36px] items-center rounded-lg bg-[var(--accent-amber)] px-3 text-xs font-bold text-[#0b1120] transition-opacity hover:opacity-90 whitespace-nowrap"
             >
-              {isExam ? "Entregar" : "Finalizar"}
+              {isExam ? tr("Entregar", "Submit") : tr("Finalizar", "Finish")}
             </button>
 
             <button
               type="button"
               onClick={onQuit}
-              aria-label="Salir de la sesión"
+              aria-label={tr("Salir de la sesión", "Exit session")}
               className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
             >
               <LogOut className="h-4 w-4" />
@@ -308,25 +313,25 @@ export function ActiveSessionView({
               </div>
             </div>
             <div className="rounded-xl bg-[var(--surface2)] px-2 py-2">
-              <div className="text-[11px] text-[var(--text-muted)]">Parcial</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{tr("Parcial", "Partial")}</div>
               <div className="font-mono text-base font-bold text-[var(--accent-amber)] tabular-nums">
                 {studyPart}
               </div>
             </div>
             <div className="rounded-xl bg-[var(--surface2)] px-2 py-2">
-              <div className="text-[11px] text-[var(--text-muted)]">Fallo</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{tr("Fallo", "Wrong")}</div>
               <div className="font-mono text-base font-bold text-[var(--accent-bad)] tabular-nums">
                 {studyBad}
               </div>
             </div>
             <div className="rounded-xl bg-[var(--surface2)] px-2 py-2">
-              <div className="text-[11px] text-[var(--text-muted)]">Puntos</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{tr("Puntos", "Score")}</div>
               <div className="font-mono text-base font-bold tabular-nums">
-                {formatScoreSigned(studyPts)}
+                {formatScoreSigned(studyPts, lang)}
               </div>
             </div>
             <div className="rounded-xl bg-[var(--surface2)] px-2 py-2">
-              <div className="text-[11px] text-[var(--text-muted)]">Racha</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{tr("Racha", "Streak")}</div>
               <div className="font-mono text-base font-bold text-[var(--accent-cyan)] tabular-nums">
                 {streak}
               </div>
@@ -354,7 +359,7 @@ export function ActiveSessionView({
                   {i + 1}
                   {fl && (
                     <span
-                      aria-label="Marcada para revisar"
+                      aria-label={tr("Marcada para revisar", "Flagged for review")}
                       className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--accent-amber)]"
                     />
                   )}
@@ -368,7 +373,10 @@ export function ActiveSessionView({
         <div className="mt-5">
           {q.type === "multi" && (
             <p className="mb-2.5 rounded-xl border border-[var(--accent-amber)]/50 bg-[var(--accent-amber)]/10 px-3 py-2 text-xs font-semibold text-[var(--accent-amber)]">
-              Varias respuestas posibles: marca todas las correctas y confirma tu selección.
+              {tr(
+                "Varias respuestas posibles: marca todas las correctas y confirma tu selección.",
+                "Multiple answers possible: select all correct options and confirm your choice."
+              )}
             </p>
           )}
           <h2 className="text-base font-semibold leading-relaxed sm:text-lg whitespace-pre-wrap">
@@ -417,6 +425,7 @@ export function ActiveSessionView({
                 "border-[var(--primary)] bg-[var(--primary)] text-white";
             }
 
+            const isEnTf = /^true$/i.test((q.options[0] || "").trim());
             const keyLabel =
               q.type === "multi"
                 ? isSelected
@@ -424,7 +433,9 @@ export function ActiveSessionView({
                   : ""
                 : q.type === "tf"
                   ? idx === 0
-                    ? "V"
+                    ? isEnTf || lang === "en"
+                      ? "T"
+                      : "V"
                     : "F"
                   : LETTERS[idx];
 
@@ -463,10 +474,13 @@ export function ActiveSessionView({
               className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Check className="h-4 w-4" />
-              <span>Confirmar respuesta</span>
+              <span>{tr("Confirmar respuesta", "Confirm answer")}</span>
             </button>
             <span className="text-xs text-[var(--text-muted)] tabular-nums">
-              {selected.length} seleccionada{selected.length === 1 ? "" : "s"}
+              {tr(
+                `${selected.length} seleccionada${selected.length === 1 ? "" : "s"}`,
+                `${selected.length} selected`
+              )}
             </span>
           </div>
         )}
@@ -483,9 +497,9 @@ export function ActiveSessionView({
             }`}
           >
             <div className="font-bold">
-              {currentScore.label}{" "}
+              {formatScoreResultLabel(currentScore, lang)}{" "}
               <span className="font-mono text-xs tabular-nums">
-                ({formatScoreSigned(currentScore.score)} / 1,00)
+                ({formatScoreSigned(currentScore.score, lang)} / {formatDecimal(1, 2, lang)})
               </span>
             </div>
             <p className="mt-1.5 leading-relaxed text-[var(--text)]/90">
@@ -493,7 +507,7 @@ export function ActiveSessionView({
             </p>
             {(q.sourceSection || q.sourceQuote) && (
               <p className="mt-2 border-t border-[var(--border-subtle)] pt-2 text-xs text-[var(--text-muted)]">
-                <strong>Fuente:</strong> {q.sourceSection}
+                <strong>{tr("Fuente:", "Source:")}</strong> {q.sourceSection}
                 {q.sourceQuote ? ` — «${q.sourceQuote}»` : ""}
               </p>
             )}
@@ -510,7 +524,7 @@ export function ActiveSessionView({
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
             >
               <ArrowLeft className="h-4 w-4" />
-              <span>Anterior</span>
+              <span>{tr("Anterior", "Previous")}</span>
             </button>
 
             <button
@@ -519,7 +533,7 @@ export function ActiveSessionView({
               disabled={isStudy && checked}
               className="inline-flex min-h-[42px] items-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 text-xs font-semibold text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
             >
-              En blanco
+              {tr("En blanco", "Skip")}
             </button>
 
             {isStudy && !checked && (
@@ -528,7 +542,7 @@ export function ActiveSessionView({
                 onClick={onConfirmStudy}
                 className="inline-flex min-h-[42px] items-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 text-xs font-semibold text-[var(--accent-cyan)] transition-colors hover:border-[var(--accent-cyan)] whitespace-nowrap"
               >
-                Ver solución
+                {tr("Ver solución", "Show answer")}
               </button>
             )}
 
@@ -539,7 +553,7 @@ export function ActiveSessionView({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 text-xs font-semibold text-[var(--accent-amber)] transition-colors hover:border-[var(--accent-amber)] whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reintentar</span>
+                <span>{tr("Reintentar", "Retry")}</span>
               </button>
             )}
           </div>
@@ -552,9 +566,9 @@ export function ActiveSessionView({
             <span>
               {!session.infinite && session.index === session.items.length - 1
                 ? isExam
-                  ? "Revisar / Entregar"
-                  : "Ver resumen"
-                : "Siguiente"}
+                  ? tr("Revisar / Entregar", "Review / Submit")
+                  : tr("Ver resumen", "View summary")
+                : tr("Siguiente", "Next")}
             </span>
             <ArrowRight className="h-4 w-4" />
           </button>
@@ -565,7 +579,10 @@ export function ActiveSessionView({
       {isStudy && (
         <details className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs">
           <summary className="cursor-pointer font-semibold text-[var(--accent-amber)]">
-            Estrategia y Valor Esperado (EV) actual
+            {tr(
+              "Estrategia y Valor Esperado (EV) actual",
+              "Current strategy and Expected Value (EV)"
+            )}
           </summary>
           <div className="mt-2 space-y-1 font-mono text-[11px] text-[var(--text-muted)]">
             {buildEvLines(
@@ -573,7 +590,8 @@ export function ActiveSessionView({
               session.penalty,
               q.type === "tf" ? defaultOptsCount : q.options.length,
               session.multiCriterion,
-              session.partialFloor
+              session.partialFloor,
+              lang
             ).map((line, i) => (
               <p key={i}>{line}</p>
             ))}

@@ -64,6 +64,7 @@ import {
   scoreQuestion,
   shuffleQuestionForSession,
 } from "./lib/quizEngine";
+import { useLanguage } from "./i18n";
 import { LoginScreen } from "./components/LoginScreen";
 import { AppShell } from "./components/AppShell";
 import {
@@ -150,6 +151,7 @@ function formatDuration(sec: number): string {
 }
 
 export default function App() {
+  const { lang, tr } = useLanguage();
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -236,7 +238,7 @@ export default function App() {
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      notify("Conexión recuperada.", "ok");
+      notify(tr("Conexión recuperada.", "Connection restored."), "ok");
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -247,7 +249,7 @@ export default function App() {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, [notify]);
+  }, [notify, tr]);
 
   const loadSubjectData = useCallback(
     async (uid: string, subj: Subject, forceRefresh = false) => {
@@ -396,13 +398,22 @@ export default function App() {
               if (report.status === "upgrade") {
                 notify(
                   issues > 0
-                    ? `Aviso de propietario: conviene activar pago por uso y hay ${issues} error(es)/informe(s) nuevos en Cuenta y Ajustes.`
-                    : "Aviso de capacidad: conviene activar el pago por uso de la API (revisa Cuenta y Ajustes).",
+                    ? tr(
+                        `Aviso de propietario: conviene activar pago por uso y hay ${issues} error(es)/informe(s) nuevos en Cuenta y Ajustes.`,
+                        `Owner alert: consider enabling pay-as-you-go billing and there are ${issues} new error(s)/report(s) in Account & Settings.`
+                      )
+                    : tr(
+                        "Aviso de capacidad: conviene activar el pago por uso de la API (revisa Cuenta y Ajustes).",
+                        "Capacity alert: consider enabling API pay-as-you-go billing (check Account & Settings)."
+                      ),
                   "warn"
                 );
               } else if (issues > 0) {
                 notify(
-                  `Hay ${issues} error(es) o informe(s) de usuarios registrados hoy (revisa Cuenta y Ajustes).`,
+                  tr(
+                    `Hay ${issues} error(es) o informe(s) de usuarios registrados hoy (revisa Cuenta y Ajustes).`,
+                    `There are ${issues} error(s) or user report(s) logged today (check Account & Settings).`
+                  ),
                   "warn"
                 );
               }
@@ -434,7 +445,7 @@ export default function App() {
     } catch (err) {
       const code = (err as { code?: string })?.code || "";
       if (code === "auth/popup-closed-by-user") {
-        setAuthError("Inicio de sesión cancelado.");
+        setAuthError(tr("Inicio de sesión cancelado.", "Sign-in cancelled."));
       } else if (
         code === "auth/popup-blocked" ||
         code === "auth/operation-not-supported-in-this-environment" ||
@@ -442,11 +453,22 @@ export default function App() {
       ) {
         setAuthError(
           isInAppWebView
-            ? "Estás abriendo RedUni dentro del navegador de otra app. Ábrelo en Safari o Chrome para iniciar sesión con Google."
-            : "El navegador bloqueó la ventana de Google. Permite las ventanas emergentes (en iPhone: Ajustes > Safari) e inténtalo de nuevo."
+            ? tr(
+                "Estás abriendo RedUni dentro del navegador de otra app. Ábrelo en Safari o Chrome para iniciar sesión con Google.",
+                "You're opening RedUni inside another app's browser. Open it in Safari or Chrome to sign in with Google."
+              )
+            : tr(
+                "El navegador bloqueó la ventana de Google. Permite las ventanas emergentes (en iPhone: Ajustes > Safari) e inténtalo de nuevo.",
+                "Your browser blocked the Google popup. Allow pop-ups (on iPhone: Settings > Safari) and try again."
+              )
         );
       } else if (code === "auth/network-request-failed") {
-        setAuthError("Error de red al conectar con Google. Comprueba tu conexión a internet.");
+        setAuthError(
+          tr(
+            "Error de red al conectar con Google. Comprueba tu conexión a internet.",
+            "Network error while connecting to Google. Check your internet connection."
+          )
+        );
       } else {
         setAuthError(formatReadableFirestoreError(err));
       }
@@ -672,12 +694,15 @@ export default function App() {
                   })`
                 : "Todo o nada";
             const entry = await createExamHistory(user.uid, bundle.subject.id, {
-              dateLabel: new Date().toLocaleDateString("es-ES", {
-                day: "2-digit",
-                month: "short",
-                hour: "2-digit",
-                minute: "2-digit",
-              }),
+              dateLabel: new Date().toLocaleDateString(
+                lang === "en" ? "en-US" : "es-ES",
+                {
+                  day: "2-digit",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }
+              ),
               score10: Number(score10.toFixed(2)),
               okCount,
               partialCount,
@@ -716,13 +741,19 @@ export default function App() {
           const readable = formatReadableFirestoreError(err);
           pendingStatsRef.current = persistStats;
           setStatsSaveError(readable);
-          notify(`No se pudieron guardar las estadísticas: ${readable}`, "bad");
+          notify(
+            tr(
+              `No se pudieron guardar las estadísticas: ${readable}`,
+              `Could not save statistics: ${readable}`
+            ),
+            "bad"
+          );
         }
       };
 
       await persistStats();
     },
-    [user, bundle, notify]
+    [user, bundle, notify, lang, tr]
   );
 
   useEffect(() => {
@@ -737,7 +768,13 @@ export default function App() {
         if (!prev || !prev.hasTimer) return prev;
         if (prev.timeLeftSec <= 1) {
           window.setTimeout(() => {
-            notify("Tiempo agotado. Corrigiendo el examen…", "warn");
+            notify(
+              tr(
+                "Tiempo agotado. Corrigiendo el examen…",
+                "Time is up. Grading your exam…"
+              ),
+              "warn"
+            );
             void finishSessionRef.current({ ...prev, timeLeftSec: 0 });
           }, 0);
           return { ...prev, timeLeftSec: 0 };
@@ -764,7 +801,10 @@ export default function App() {
 
     if (batch.items.length === 0) {
       notify(
-        "No hay preguntas disponibles con esos filtros. Añade preguntas o amplía el alcance.",
+        tr(
+          "No hay preguntas disponibles con esos filtros. Añade preguntas o amplía el alcance.",
+          "No questions match those filters. Add questions or widen the scope."
+        ),
         "warn"
       );
       return;
@@ -772,10 +812,16 @@ export default function App() {
 
     if (!req.infinite && batch.items.length < req.count) {
       const res = await askDialog({
-        title: "Menos preguntas disponibles",
-        message: `Pediste ${req.count} preguntas, pero con estos filtros solo hay ${batch.items.length} disponibles. ¿Quieres iniciar la sesión con esas ${batch.items.length}?`,
-        confirmLabel: `Empezar con ${batch.items.length}`,
-        cancelLabel: "Cancelar",
+        title: tr("Menos preguntas disponibles", "Fewer questions available"),
+        message: tr(
+          `Pediste ${req.count} preguntas, pero con estos filtros solo hay ${batch.items.length} disponibles. ¿Quieres iniciar la sesión con esas ${batch.items.length}?`,
+          `You requested ${req.count} questions, but only ${batch.items.length} match these filters. Start the session with those ${batch.items.length}?`
+        ),
+        confirmLabel: tr(
+          `Empezar con ${batch.items.length}`,
+          `Start with ${batch.items.length}`
+        ),
+        cancelLabel: tr("Cancelar", "Cancel"),
       });
       if (res.action !== "confirm") return;
     }
@@ -881,7 +927,10 @@ export default function App() {
     const q = session.items[session.index];
     if (q.isProcedural) {
       notify(
-        "Las preguntas procedurales se generan al vuelo y no se marcan como dominadas.",
+        tr(
+          "Las preguntas procedurales se generan al vuelo y no se marcan como dominadas.",
+          "Procedural questions are generated on the fly and cannot be marked as mastered."
+        ),
         "info"
       );
       return;
@@ -939,12 +988,17 @@ export default function App() {
       const blanks = session.answers.filter((a) => a.length === 0).length;
       if (blanks > 0) {
         const res = await askDialog({
-          title: "Terminar examen",
-          message: `Tienes ${blanks} pregunta${
-            blanks === 1 ? "" : "s"
-          } en blanco. ¿Quieres finalizar y corregir ahora?`,
-          confirmLabel: "Terminar y corregir",
-          cancelLabel: "Seguir respondiendo",
+          title: tr("Terminar examen", "Finish exam"),
+          message: tr(
+            `Tienes ${blanks} pregunta${
+              blanks === 1 ? "" : "s"
+            } en blanco. ¿Quieres finalizar y corregir ahora?`,
+            `You have ${blanks} unanswered question${
+              blanks === 1 ? "" : "s"
+            }. Finish and grade now?`
+          ),
+          confirmLabel: tr("Terminar y corregir", "Finish & grade"),
+          cancelLabel: tr("Seguir respondiendo", "Keep answering"),
         });
         if (res.action !== "confirm") return;
       }
@@ -954,10 +1008,13 @@ export default function App() {
 
   const handleQuitSession = async () => {
     const res = await askDialog({
-      title: "Salir de la sesión",
-      message: "Si sales ahora se perderá el progreso de esta sesión.",
-      confirmLabel: "Salir",
-      cancelLabel: "Continuar",
+      title: tr("Salir de la sesión", "Exit session"),
+      message: tr(
+        "Si sales ahora se perderá el progreso de esta sesión.",
+        "If you exit now, progress in this session will be lost."
+      ),
+      confirmLabel: tr("Salir", "Exit"),
+      cancelLabel: tr("Continuar", "Continue"),
       danger: true,
     });
     if (res.action === "confirm") {
@@ -1043,7 +1100,13 @@ export default function App() {
       .filter((r) => r.result.status === "bad" || r.result.status === "partial")
       .map((r) => shuffleQuestionForSession(r.question));
     if (wrongItems.length === 0) {
-      notify("No hay fallos ni parciales que repasar.", "ok");
+      notify(
+        tr(
+          "No hay fallos ni parciales que repasar.",
+          "No wrong or partial answers to review."
+        ),
+        "ok"
+      );
       return;
     }
     const hasMulti = wrongItems.some((q) => q.type === "multi");
@@ -1084,17 +1147,20 @@ export default function App() {
   const handleClearHistory = async () => {
     if (!user || !bundle) return;
     const res = await askDialog({
-      title: "Vaciar historial",
-      message: `¿Seguro que quieres borrar el historial de exámenes de «${bundle.subject.name}»?`,
-      confirmLabel: "Vaciar historial",
-      cancelLabel: "Cancelar",
+      title: tr("Vaciar historial", "Clear history"),
+      message: tr(
+        `¿Seguro que quieres borrar el historial de exámenes de «${bundle.subject.name}»?`,
+        `Are you sure you want to clear the exam history for “${bundle.subject.name}”?`
+      ),
+      confirmLabel: tr("Vaciar historial", "Clear history"),
+      cancelLabel: tr("Cancelar", "Cancel"),
       danger: true,
     });
     if (res.action !== "confirm") return;
     try {
       await clearExamHistory(user.uid, bundle.subject.id);
       setBundle((prev) => (prev ? { ...prev, examHistory: [] } : prev));
-      notify("Historial vaciado.", "ok");
+      notify(tr("Historial vaciado.", "History cleared."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1112,7 +1178,13 @@ export default function App() {
       setActiveSubjectId(created.id);
       await updateUserActiveSubject(user.uid, created.id);
       await loadSubjectData(user.uid, created);
-      notify(`Asignatura «${created.name}» creada.`, "ok");
+      notify(
+        tr(
+          `Asignatura «${created.name}» creada.`,
+          `Subject “${created.name}” created.`
+        ),
+        "ok"
+      );
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
       throw err;
@@ -1131,7 +1203,7 @@ export default function App() {
           ? { ...prev, subject: { ...prev.subject, ...patch } }
           : prev
       );
-      notify("Asignatura actualizada.", "ok");
+      notify(tr("Asignatura actualizada.", "Subject updated."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
       throw err;
@@ -1150,7 +1222,7 @@ export default function App() {
           : await fetchSubjectBundle(user.uid, srcSubj);
       const newSubj = await createSubject(user.uid, {
         ...srcSubj,
-        name: `${srcSubj.name} (copia)`,
+        name: `${srcSubj.name} (${tr("copia", "copy")})`,
         streak: 0,
         bestStreak: 0,
         totalSolved: 0,
@@ -1226,7 +1298,13 @@ export default function App() {
       setActiveSubjectId(newSubj.id);
       await updateUserActiveSubject(user.uid, newSubj.id);
       await loadSubjectData(user.uid, newSubj);
-      notify(`Asignatura duplicada como «${newSubj.name}».`, "ok");
+      notify(
+        tr(
+          `Asignatura duplicada como «${newSubj.name}».`,
+          `Subject duplicated as “${newSubj.name}”.`
+        ),
+        "ok"
+      );
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     } finally {
@@ -1237,7 +1315,13 @@ export default function App() {
   const handleDeleteSubject = async (id: string) => {
     if (!user) return;
     if (subjects.length <= 1) {
-      notify("Debes conservar al menos una asignatura.", "warn");
+      notify(
+        tr(
+          "Debes conservar al menos una asignatura.",
+          "You must keep at least one subject."
+        ),
+        "warn"
+      );
       return;
     }
     try {
@@ -1251,7 +1335,7 @@ export default function App() {
       setActiveSubjectId(next.id);
       await updateUserActiveSubject(user.uid, next.id);
       await loadSubjectData(user.uid, next);
-      notify("Asignatura eliminada.", "ok");
+      notify(tr("Asignatura eliminada.", "Subject deleted."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     } finally {
@@ -1273,7 +1357,10 @@ export default function App() {
             }
           : prev
       );
-      notify(`Bloque «${created.name}» añadido.`, "ok");
+      notify(
+        tr(`Bloque «${created.name}» añadido.`, `Block “${created.name}” added.`),
+        "ok"
+      );
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1361,8 +1448,11 @@ export default function App() {
       );
       notify(
         affectedQ.length > 0
-          ? `Bloque eliminado. ${affectedQ.length} preguntas quedaron sin clasificar.`
-          : "Bloque eliminado.",
+          ? tr(
+              `Bloque eliminado. ${affectedQ.length} preguntas quedaron sin clasificar.`,
+              `Block deleted. ${affectedQ.length} questions were moved to unclassified.`
+            )
+          : tr("Bloque eliminado.", "Block deleted."),
         "ok"
       );
     } catch (err) {
@@ -1381,7 +1471,10 @@ export default function App() {
       setBundle((prev) =>
         prev ? { ...prev, topics: [...prev.topics, created] } : prev
       );
-      notify(`Tema «${created.name}» añadido.`, "ok");
+      notify(
+        tr(`Tema «${created.name}» añadido.`, `Topic “${created.name}” added.`),
+        "ok"
+      );
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1399,7 +1492,7 @@ export default function App() {
             }
           : prev
       );
-      notify("Tema renombrado.", "ok");
+      notify(tr("Tema renombrado.", "Topic renamed."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1435,7 +1528,7 @@ export default function App() {
             }
           : prev
       );
-      notify("Tema movido de bloque.", "ok");
+      notify(tr("Tema movido de bloque.", "Topic moved."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1471,7 +1564,10 @@ export default function App() {
             }
           : prev
       );
-      notify(`Temas fusionados en «${dst.name}».`, "ok");
+      notify(
+        tr(`Temas fusionados en «${dst.name}».`, `Topics merged into “${dst.name}”.`),
+        "ok"
+      );
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1512,7 +1608,7 @@ export default function App() {
             }
           : prev
       );
-      notify("Tema eliminado.", "ok");
+      notify(tr("Tema eliminado.", "Topic deleted."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1528,7 +1624,8 @@ export default function App() {
       orderIndex: number;
     }>
   ): Promise<SourceFile> => {
-    if (!user || !bundle) throw new Error("Sesión o asignatura no disponible.");
+    if (!user || !bundle)
+      throw new Error(tr("Sesión o asignatura no disponible.", "Session or subject unavailable."));
     const saved = await createSourceFileWithChunks(
       user.uid,
       bundle.subject.id,
@@ -1562,11 +1659,13 @@ export default function App() {
   const handleDeleteSourceFile = async (fileId: string) => {
     if (!user || !bundle) return;
     const res = await askDialog({
-      title: "Eliminar archivo",
-      message:
+      title: tr("Eliminar archivo", "Delete file"),
+      message: tr(
         "Se eliminarán los metadatos y fragmentos de texto de este archivo. Las preguntas ya guardadas en el banco se conservarán.",
-      confirmLabel: "Eliminar",
-      cancelLabel: "Cancelar",
+        "This file's metadata and text chunks will be deleted. Questions already saved in the bank will be kept."
+      ),
+      confirmLabel: tr("Eliminar", "Delete"),
+      cancelLabel: tr("Cancelar", "Cancel"),
       danger: true,
     });
     if (res.action !== "confirm") return;
@@ -1582,7 +1681,7 @@ export default function App() {
             }
           : prev
       );
-      notify("Archivo eliminado.", "ok");
+      notify(tr("Archivo eliminado.", "File deleted."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1595,23 +1694,25 @@ export default function App() {
     const updated = await updateFigureMeta(figureId, patch);
     if (updated) {
       setFigures((prev) => prev.map((f) => (f.id === figureId ? updated : f)));
-      notify("Figura actualizada.", "ok");
+      notify(tr("Figura actualizada.", "Figure updated."), "ok");
     }
   };
 
   const handleDeleteFigure = async (figureId: string) => {
     const res = await askDialog({
-      title: "Eliminar figura",
-      message:
+      title: tr("Eliminar figura", "Delete figure"),
+      message: tr(
         "Se eliminará este recorte de la biblioteca local de este dispositivo. Las preguntas que lo usaban mostrarán un aviso.",
-      confirmLabel: "Eliminar",
-      cancelLabel: "Cancelar",
+        "This crop will be removed from this device's local library. Questions using it will show a placeholder note."
+      ),
+      confirmLabel: tr("Eliminar", "Delete"),
+      cancelLabel: tr("Cancelar", "Cancel"),
       danger: true,
     });
     if (res.action !== "confirm") return;
     await deleteFigureById(figureId);
     setFigures((prev) => prev.filter((f) => f.id !== figureId));
-    notify("Figura eliminada de la biblioteca.", "ok");
+    notify(tr("Figura eliminada de la biblioteca.", "Figure removed from library."), "ok");
   };
 
   const handleLoadFileChunks = async (fileId: string): Promise<SourceChunk[]> => {
@@ -1759,7 +1860,10 @@ export default function App() {
 
     if (skippedDupBlocks > 0 || skippedDupTopics > 0) {
       notify(
-        `Se omitieron duplicados ya existentes (${skippedDupBlocks} bloque(s), ${skippedDupTopics} tema(s)).`,
+        tr(
+          `Se omitieron duplicados ya existentes (${skippedDupBlocks} bloque(s), ${skippedDupTopics} tema(s)).`,
+          `Skipped existing duplicates (${skippedDupBlocks} block(s), ${skippedDupTopics} topic(s)).`
+        ),
         "info"
       );
     }
@@ -1772,7 +1876,13 @@ export default function App() {
     setBundle((prev) =>
       prev ? { ...prev, questions: [...prev.questions, ...saved] } : prev
     );
-    notify(`${saved.length} preguntas guardadas en el banco.`, "ok");
+    notify(
+      tr(
+        `${saved.length} preguntas guardadas en el banco.`,
+        `${saved.length} questions saved to the bank.`
+      ),
+      "ok"
+    );
   };
 
   const handleCreateQuestion = async (data: QuestionDoc) => {
@@ -1782,7 +1892,7 @@ export default function App() {
       setBundle((prev) =>
         prev ? { ...prev, questions: [...prev.questions, created] } : prev
       );
-      notify("Pregunta añadida al banco.", "ok");
+      notify(tr("Pregunta añadida al banco.", "Question added to bank."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
       throw err;
@@ -1821,7 +1931,7 @@ export default function App() {
           ? { ...prev, questions: prev.questions.filter((q) => q.id !== id) }
           : prev
       );
-      notify("Pregunta eliminada.", "ok");
+      notify(tr("Pregunta eliminada.", "Question deleted."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1830,11 +1940,13 @@ export default function App() {
   const handleResetSeen = async () => {
     if (!user || !bundle) return;
     const res = await askDialog({
-      title: "Reiniciar estadísticas",
-      message:
+      title: tr("Reiniciar estadísticas", "Reset statistics"),
+      message: tr(
         "Se pondrán a cero los aciertos, fallos, vistas y progreso de fragmentos de esta asignatura. Las preguntas se conservan.",
-      confirmLabel: "Reiniciar",
-      cancelLabel: "Cancelar",
+        "Correct, wrong, seen counts, and chunk progress for this subject will be reset to zero. Your questions are kept."
+      ),
+      confirmLabel: tr("Reiniciar", "Reset"),
+      cancelLabel: tr("Cancelar", "Cancel"),
       danger: true,
     });
     if (res.action !== "confirm") return;
@@ -1877,7 +1989,7 @@ export default function App() {
             }
           : prev
       );
-      notify("Estadísticas reiniciadas.", "ok");
+      notify(tr("Estadísticas reiniciadas.", "Statistics reset."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -1887,14 +1999,23 @@ export default function App() {
     if (!user || !bundle) return;
     const mastered = bundle.questions.filter((q) => q.mastered);
     if (mastered.length === 0) {
-      notify("No hay preguntas marcadas como dominadas.", "info");
+      notify(
+        tr(
+          "No hay preguntas marcadas como dominadas.",
+          "There are no questions marked as mastered."
+        ),
+        "info"
+      );
       return;
     }
     const res = await askDialog({
-      title: "Desmarcar dominadas",
-      message: `Se desmarcarán ${mastered.length} preguntas como dominadas para que vuelvan a salir en tus tests.`,
-      confirmLabel: "Desmarcar todas",
-      cancelLabel: "Cancelar",
+      title: tr("Desmarcar dominadas", "Unmark mastered"),
+      message: tr(
+        `Se desmarcarán ${mastered.length} preguntas como dominadas para que vuelvan a salir en tus tests.`,
+        `${mastered.length} questions will be unmarked as mastered so they appear in quizzes again.`
+      ),
+      confirmLabel: tr("Desmarcar todas", "Unmark all"),
+      cancelLabel: tr("Cancelar", "Cancel"),
     });
     if (res.action !== "confirm") return;
     try {
@@ -1911,7 +2032,7 @@ export default function App() {
             }
           : prev
       );
-      notify("Preguntas dominadas desmarcadas.", "ok");
+      notify(tr("Preguntas dominadas desmarcadas.", "Mastered questions cleared."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     }
@@ -2001,7 +2122,7 @@ export default function App() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      notify("Copia JSON exportada correctamente.", "ok");
+      notify(tr("Copia JSON exportada correctamente.", "JSON backup exported."), "ok");
     } catch (err) {
       notify(formatReadableFirestoreError(err), "bad");
     } finally {
@@ -2017,7 +2138,10 @@ export default function App() {
       const raw = JSON.parse(text) as Partial<ExportPayload>;
       if (!raw || !Array.isArray(raw.bundles) || raw.bundles.length === 0) {
         throw new Error(
-          "El archivo JSON no contiene asignaturas válidas de RedUni."
+          tr(
+            "El archivo JSON no contiene asignaturas válidas de RedUni.",
+            "The JSON file does not contain valid RedUni subjects."
+          )
         );
       }
       parsed = raw as ExportPayload;
@@ -2025,7 +2149,7 @@ export default function App() {
       notify(
         err instanceof Error
           ? err.message
-          : "No se pudo leer el archivo JSON.",
+          : tr("No se pudo leer el archivo JSON.", "Could not read the JSON file."),
         "bad"
       );
       return;
@@ -2034,11 +2158,14 @@ export default function App() {
     let importMode: "merge" | "replace" = "merge";
     if (subjects.length > 0) {
       const choice = await askDialog({
-        title: "Importar copia JSON",
-        message: `Se encontraron ${parsed.bundles.length} asignatura(s) en el archivo. Ya tienes ${subjects.length} asignatura(s) en tu cuenta. ¿Deseas fusionar los datos o reemplazar todo lo actual?`,
-        confirmLabel: "Fusionar",
-        secondaryLabel: "Reemplazar",
-        cancelLabel: "Cancelar",
+        title: tr("Importar copia JSON", "Import JSON backup"),
+        message: tr(
+          `Se encontraron ${parsed.bundles.length} asignatura(s) en el archivo. Ya tienes ${subjects.length} asignatura(s) en tu cuenta. ¿Deseas fusionar los datos o reemplazar todo lo actual?`,
+          `Found ${parsed.bundles.length} subject(s) in the file. You already have ${subjects.length} subject(s) in your account. Merge data or replace everything?`
+        ),
+        confirmLabel: tr("Fusionar", "Merge"),
+        secondaryLabel: tr("Reemplazar", "Replace"),
+        cancelLabel: tr("Cancelar", "Cancel"),
       });
       if (choice.action === "cancel") return;
       importMode = choice.action === "secondary" ? "replace" : "merge";
@@ -2226,7 +2353,10 @@ export default function App() {
         }
         if (failedDeletes.length > 0) {
           notify(
-            `Copia importada, pero no se pudieron borrar: ${failedDeletes.join(", ")}.`,
+            tr(
+              `Copia importada, pero no se pudieron borrar: ${failedDeletes.join(", ")}.`,
+              `Backup imported, but could not delete: ${failedDeletes.join(", ")}.`
+            ),
             "warn"
           );
         }
@@ -2248,8 +2378,14 @@ export default function App() {
       setSummary(null);
       notify(
         importMode === "replace"
-          ? "Copia importada reemplazando los datos anteriores."
-          : `Copia fusionada: ${createdSubjects.length} asignatura(s) añadida(s).`,
+          ? tr(
+              "Copia importada reemplazando los datos anteriores.",
+              "Backup imported, replacing previous data."
+            )
+          : tr(
+              `Copia fusionada: ${createdSubjects.length} asignatura(s) añadida(s).`,
+              `Backup merged: ${createdSubjects.length} subject(s) added.`
+            ),
         "ok"
       );
     } catch (err) {
@@ -2282,10 +2418,10 @@ export default function App() {
   }
 
   const subtabs: Array<{ id: SubjectsSubtab; label: string; badge?: number }> = [
-    { id: "structure", label: "Estructura" },
-    { id: "files", label: "Archivos e IA" },
-    { id: "bank", label: "Banco", badge: unclassifiedCount },
-    { id: "coverage", label: "Progreso" },
+    { id: "structure", label: tr("Estructura", "Structure") },
+    { id: "files", label: tr("Archivos e IA", "Files & AI") },
+    { id: "bank", label: tr("Banco", "Bank"), badge: unclassifiedCount },
+    { id: "coverage", label: tr("Progreso", "Progress") },
   ];
 
   const handleChangeTab = (tab: MainTab) => {
@@ -2315,7 +2451,10 @@ export default function App() {
           >
             <WifiOff className="h-4 w-4 shrink-0" />
             <span>
-              Sin conexión a internet. Los cambios y análisis con IA se reanudarán cuando vuelvas a estar conectado.
+              {tr(
+                "Sin conexión a internet. Los cambios y análisis con IA se reanudarán cuando vuelvas a estar conectado.",
+                "No internet connection. Changes and AI analysis will resume when you're back online."
+              )}
             </span>
           </div>
         )}
@@ -2326,7 +2465,10 @@ export default function App() {
             className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[var(--accent-amber)] bg-[var(--accent-amber)]/10 p-3.5 text-xs text-[var(--accent-amber)]"
           >
             <span className="flex-1">
-              Tus resultados se muestran abajo, pero no se guardaron en la nube: {statsSaveError}
+              {tr(
+                `Tus resultados se muestran abajo, pero no se guardaron en la nube: ${statsSaveError}`,
+                `Your results are shown below, but could not be saved to the cloud: ${statsSaveError}`
+              )}
             </span>
             <button
               type="button"
@@ -2334,18 +2476,23 @@ export default function App() {
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent-amber)]/60 bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--text)]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reintentar guardado</span>
+              <span>{tr("Reintentar guardado", "Retry save")}</span>
             </button>
           </div>
         )}
 
         {bundle?.truncated && (
           <div className="mb-4 rounded-2xl border border-[var(--accent-amber)]/40 bg-[var(--accent-amber)]/10 px-4 py-2.5 text-xs text-[var(--accent-amber)]">
-            Esta asignatura tiene muchos registros: se muestran los primeros{" "}
+            {tr(
+              "Esta asignatura tiene muchos registros: se muestran los primeros ",
+              "This subject has many records: showing the first "
+            )}
             {[
-              bundle.truncated.questions ? "600 preguntas" : null,
-              bundle.truncated.sourceFiles ? "100 archivos" : null,
-              bundle.truncated.examHistory ? "100 exámenes en historial" : null,
+              bundle.truncated.questions ? tr("600 preguntas", "600 questions") : null,
+              bundle.truncated.sourceFiles ? tr("100 archivos", "100 files") : null,
+              bundle.truncated.examHistory
+                ? tr("100 exámenes en historial", "100 exams in history")
+                : null,
             ]
               .filter(Boolean)
               .join(", ")}.
@@ -2359,7 +2506,7 @@ export default function App() {
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <div className="flex-1">
-              <p className="font-semibold">Error de sincronización</p>
+              <p className="font-semibold">{tr("Error de sincronización", "Sync error")}</p>
               <p className="mt-0.5 text-xs opacity-90">{loadError}</p>
             </div>
             {activeSubject && (
@@ -2368,7 +2515,7 @@ export default function App() {
                 onClick={() => void loadSubjectData(user.uid, activeSubject, true)}
                 className="rounded-lg border border-[var(--accent-bad)]/40 px-2.5 py-1 text-xs font-semibold hover:bg-[var(--accent-bad)]/15"
               >
-                Reintentar
+                {tr("Reintentar", "Retry")}
               </button>
             )}
           </div>
@@ -2377,7 +2524,7 @@ export default function App() {
         {dataLoading && !bundle ? (
           <div className="flex min-h-[45vh] flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
             <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
-            <span className="text-sm">Cargando tus asignaturas…</span>
+            <span className="text-sm">{tr("Cargando tus asignaturas…", "Loading your subjects…")}</span>
           </div>
         ) : activeTab === "quiz" ? (
           session && bundle ? (
@@ -2460,7 +2607,7 @@ export default function App() {
             <div
               className="flex gap-1.5 overflow-x-auto border-b border-[var(--border)] pb-2"
               role="tablist"
-              aria-label="Secciones de la asignatura"
+              aria-label={tr("Secciones de la asignatura", "Subject sections")}
             >
               {subtabs.map((st) => {
                 const active = subjectsSubtab === st.id;
@@ -2614,7 +2761,7 @@ export default function App() {
             type="button"
             onClick={() => setToast(null)}
             className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text)]"
-            aria-label="Cerrar aviso"
+            aria-label={tr("Cerrar aviso", "Dismiss notification")}
           >
             <X className="h-3.5 w-3.5" />
           </button>

@@ -1,5 +1,6 @@
 import { Loader2, AlertCircle } from "lucide-react";
 import { UniRedLogo, UniRedWordmark } from "./UniRedLogo";
+import { LanguageToggle, useLanguage } from "../i18n";
 
 interface LoginScreenProps {
   loading: boolean;
@@ -8,8 +9,13 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ loading, error, onSignIn }: LoginScreenProps) {
+  const { tr } = useLanguage();
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg)] px-6 py-12 text-[var(--text)]">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center bg-[var(--bg)] px-6 py-12 text-[var(--text)]">
+      <div className="absolute top-4 right-4 pt-safe sm:top-6 sm:right-6">
+        <LanguageToggle compact />
+      </div>
+
       <div className="flex w-full max-w-sm flex-col items-center gap-7 text-center">
         <div className="flex flex-col items-center gap-3.5">
           <UniRedLogo size={54} />
@@ -17,9 +23,10 @@ export function LoginScreen({ loading, error, onSignIn }: LoginScreenProps) {
             <UniRedWordmark />
           </h1>
           <p className="mt-1 max-w-[34ch] text-sm leading-relaxed text-[var(--text-muted)]">
-            Convierte tus apuntes y exámenes en PDF en test interactivos con IA.
-            Organiza tus asignaturas, entrena en modo estudio o examen real y
-            sigue tu evolución en tiempo real.
+            {tr(
+              "Convierte tus apuntes y exámenes en PDF en test interactivos con IA. Organiza tus asignaturas, entrena en modo estudio o examen real y sigue tu evolución en tiempo real.",
+              "Turn your PDF notes and past exams into interactive AI quizzes. Organize your subjects, train in study or real exam mode, and track your progress in real time."
+            )}
           </p>
         </div>
 
@@ -52,7 +59,9 @@ export function LoginScreen({ loading, error, onSignIn }: LoginScreenProps) {
             </svg>
           )}
           <span className="whitespace-nowrap">
-            {loading ? "Conectando…" : "Continuar con Google"}
+            {loading
+              ? tr("Conectando…", "Connecting…")
+              : tr("Continuar con Google", "Continue with Google")}
           </span>
         </button>
 

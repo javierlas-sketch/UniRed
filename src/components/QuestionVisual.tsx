@@ -10,12 +10,13 @@ import {
 } from "lucide-react";
 import { getFigureObjectUrl } from "../lib/figureStore";
 import {
-  FIGURE_KIND_LABELS,
+  getFigureKindLabel,
   parseVisualText,
   type ChartVisualSpec,
   type FigureRefVisualSpec,
   type TableVisualSpec,
 } from "../lib/visualTypes";
+import { useLanguage } from "../i18n";
 
 interface QuestionVisualProps {
   visualText?: string | null;
@@ -51,6 +52,7 @@ function ChartRenderer({
   spec: ChartVisualSpec;
   large?: boolean;
 }) {
+  const { tr } = useLanguage();
   const [activeTip, setActiveTip] = useState<{
     seriesName: string;
     label: string;
@@ -436,7 +438,10 @@ function ChartRenderer({
           </span>
         ) : (
           <span className="text-[var(--text-muted)]">
-            Toca o pasa por un punto para ver su valor exacto
+            {tr(
+              "Toca o pasa por un punto para ver su valor exacto",
+              "Hover or tap a point to see its exact value"
+            )}
           </span>
         )}
       </div>
@@ -490,6 +495,7 @@ function FigureImageRenderer({
   compact?: boolean;
   onExpand: (url: string) => void;
 }) {
+  const { tr } = useLanguage();
   const [url, setUrl] = useState<string | null>(
     previewUrlMap?.[spec.figureId] || null
   );
@@ -517,7 +523,7 @@ function FigureImageRenderer({
   if (loading) {
     return (
       <div className="flex h-28 items-center justify-center rounded-xl bg-[var(--surface)] text-xs text-[var(--text-muted)]">
-        Cargando imagen…
+        {tr("Cargando imagen…", "Loading image…")}
       </div>
     );
   }
@@ -528,14 +534,16 @@ function FigureImageRenderer({
         <ImageOff className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-amber)]" />
         <div className="min-w-0">
           <p className="font-semibold text-[var(--text)]">
-            {spec.title || "Figura vinculada"}
+            {spec.title || tr("Figura vinculada", "Linked figure")}
           </p>
           <p className="mt-0.5 text-[var(--text-muted)]">
-            Este recorte se guardó localmente en otro dispositivo o se eliminó
-            de la biblioteca
+            {tr(
+              "Este recorte se guardó localmente en otro dispositivo o se eliminó de la biblioteca",
+              "This crop was saved locally on another device or removed from the library"
+            )}
             {spec.sourceFileName ? ` (${spec.sourceFileName}` : ""}
             {spec.pageNumber
-              ? `${spec.sourceFileName ? ", " : " ("}pág. ${spec.pageNumber})`
+              ? `${spec.sourceFileName ? ", " : " ("}${tr("pág.", "p.")} ${spec.pageNumber})`
               : spec.sourceFileName
                 ? ")"
                 : "."}
@@ -550,18 +558,18 @@ function FigureImageRenderer({
       type="button"
       onClick={() => onExpand(url)}
       className="group relative block w-full overflow-hidden rounded-xl bg-white p-1.5 text-left transition hover:ring-2 hover:ring-[var(--primary)]/60"
-      title="Ampliar imagen"
+      title={tr("Ampliar imagen", "Expand image")}
     >
       <img
         src={url}
-        alt={spec.title || "Figura de la pregunta"}
+        alt={spec.title || tr("Figura de la pregunta", "Question figure")}
         className={`mx-auto w-auto object-contain ${
           compact ? "max-h-40" : "max-h-72 sm:max-h-96"
         }`}
       />
       <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-lg bg-black/70 px-2 py-1 text-[10px] font-semibold text-white opacity-90 transition group-hover:opacity-100">
         <Maximize2 className="h-3 w-3" />
-        <span>Ampliar</span>
+        <span>{tr("Ampliar", "Expand")}</span>
       </span>
     </button>
   );
@@ -572,6 +580,7 @@ export function QuestionVisual({
   previewUrlMap,
   compact = false,
 }: QuestionVisualProps) {
+  const { lang, tr } = useLanguage();
   const parsed = useMemo(() => parseVisualText(visualText), [visualText]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [zoomModalOpen, setZoomModalOpen] = useState(false);
@@ -598,12 +607,12 @@ export function QuestionVisual({
   const { spec } = parsed;
   const originLabel =
     spec.type === "chart"
-      ? "Gráfica generada"
+      ? tr("Gráfica generada", "Generated chart")
       : spec.type === "table"
-        ? "Tabla generada"
+        ? tr("Tabla generada", "Generated table")
         : spec.role === "theory"
-          ? "Biblioteca de teoría"
-          : "Figura del examen";
+          ? tr("Biblioteca de teoría", "Theory library")
+          : tr("Figura del examen", "Exam figure");
 
   const HeaderIcon =
     spec.type === "chart"
@@ -626,10 +635,10 @@ export function QuestionVisual({
             <span>
               {originLabel}
               {spec.type === "figure" && spec.kind
-                ? ` · ${FIGURE_KIND_LABELS[spec.kind]}`
+                ? ` · ${getFigureKindLabel(spec.kind, lang)}`
                 : ""}
               {spec.type === "figure" && spec.pageNumber
-                ? ` · pág. ${spec.pageNumber}`
+                ? ` · ${tr("pág.", "p.")} ${spec.pageNumber}`
                 : ""}
             </span>
             {(spec.type === "chart" || spec.type === "table") && (
@@ -642,7 +651,7 @@ export function QuestionVisual({
                 className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text)] hover:border-[var(--primary)]"
               >
                 <Maximize2 className="h-3 w-3" />
-                <span>Ampliar</span>
+                <span>{tr("Ampliar", "Expand")}</span>
               </button>
             )}
           </div>
@@ -688,14 +697,14 @@ export function QuestionVisual({
                 <p className="text-xs text-[var(--text-muted)]">
                   {originLabel}
                   {spec.type === "figure" && spec.pageNumber
-                    ? ` · pág. ${spec.pageNumber}`
+                    ? ` · ${tr("pág.", "p.")} ${spec.pageNumber}`
                     : ""}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setZoomModalOpen(false)}
-                aria-label="Cerrar vista ampliada"
+                aria-label={tr("Cerrar vista ampliada", "Close expanded view")}
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] hover:border-[var(--primary)]"
               >
                 <X className="h-4 w-4" />

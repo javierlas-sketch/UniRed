@@ -226,7 +226,10 @@ async function requireFirebaseAuth(
   res: express.Response,
   next: express.NextFunction
 ) {
-  const authHeader = req.headers.authorization || "";
+  const authHeader =
+    typeof req.headers.authorization === "string"
+      ? req.headers.authorization
+      : "";
   if (!authHeader.startsWith("Bearer ")) {
     res.status(401).json({
       error: "Debes iniciar sesión con Google para usar las funciones de IA.",
@@ -282,7 +285,8 @@ class SlidingWindowLimiter {
 
   constructor(
     private readonly maxRequests: number,
-    private readonly windowMs: number
+    private readonly windowMs: number,
+    private readonly maxKeys = 10_000
   ) {}
 
   peek(key: string): {
@@ -293,7 +297,10 @@ class SlidingWindowLimiter {
     retryAfterSec: number;
   } {
     const now = Date.now();
-    if (now - this.lastPruneMs > Math.max(this.windowMs, 60_000)) {
+    if (
+      now - this.lastPruneMs > Math.max(this.windowMs, 60_000) ||
+      this.buckets.size > this.maxKeys
+    ) {
       this.prune(now);
     }
     const cutoff = now - this.windowMs;
@@ -321,6 +328,13 @@ class SlidingWindowLimiter {
     const cutoff = now - this.windowMs;
     const arr = (this.buckets.get(key) || []).filter((ts) => ts > cutoff);
     arr.push(now);
+    if (!this.buckets.has(key) && this.buckets.size >= this.maxKeys) {
+      this.prune(now);
+      if (this.buckets.size >= this.maxKeys) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey !== undefined) this.buckets.delete(oldestKey);
+      }
+    }
     this.buckets.set(key, arr);
   }
 
@@ -1241,12 +1255,19 @@ const structureCache = new Map<
   { blocks: Array<{ name: string; colorHex: string; topics: Array<{ name: string; desc: string }> }>; cachedAt: number }
 >();
 
+function resolveContentLanguage(raw: unknown): "es" | "en" {
+  return raw === "en" ? "en" : "es";
+}
+
 function makeStructureCacheKey(
   subjectName: string,
   text: string,
-  attachments: AttachmentInput[]
+  attachments: AttachmentInput[],
+  contentLanguage: "es" | "en" = "es"
 ): string {
   const h = crypto.createHash("sha256");
+  h.update(contentLanguage);
+  h.update("\0");
   h.update(normKey(subjectName));
   h.update("\0");
   h.update(text);
@@ -1337,6 +1358,8 @@ type AttachmentInput = {
   name?: string;
 };
 
+const BASE64_CONTENT_RE = /^[A-Za-z0-9+/=]+$/;
+
 function sanitizeAttachments(
   raw: unknown,
   pdfOnly = true
@@ -1362,19 +1385,33 @@ function sanitizeAttachments(
         { status: 400, code: "UNSUPPORTED_MEDIA_TYPE" }
       );
     }
-    if (att.base64.length === 0 || att.base64.length > MAX_ATTACHMENT_BASE64_LEN) {
+    const cleanBase64 = /\s/.test(att.base64)
+      ? att.base64.replace(/\s+/g, "")
+      : att.base64;
+    if (cleanBase64.length === 0 || cleanBase64.length > MAX_ATTACHMENT_BASE64_LEN) {
       throw Object.assign(
         new Error("El archivo PDF supera el tamaño máximo permitido (máx. 20 MB)."),
         { status: 413, code: "PAYLOAD_TOO_LARGE" }
       );
     }
+    if (!BASE64_CONTENT_RE.test(cleanBase64)) {
+      throw Object.assign(
+        new Error("El contenido adjunto no tiene una codificación válida."),
+        { status: 400, code: "INVALID_ATTACHMENT" }
+      );
+    }
     valid.push({
       mimeType: mime,
-      base64: att.base64,
+      base64: cleanBase64,
       name: typeof att.name === "string" ? att.name.slice(0, 180) : undefined,
     });
   }
   return valid;
+}
+
+function asBoundedString(raw: unknown, maxLen: number, fallback = ""): string {
+  if (typeof raw !== "string") return fallback;
+  return raw.slice(0, maxLen);
 }
 
 function buildContentBlocks(prompt: string, attachments?: AttachmentInput[]) {
@@ -1424,10 +1461,13 @@ function sendJsonGzipped(req: express.Request, res: express.Response, status: nu
 // =========================================================================
 
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   next();
 });
 
@@ -1564,9 +1604,11 @@ app.use("/api/ai", rateLimitPreAuth, requireFirebaseAuth, rateLimitPostAuth);
 app.post("/api/ai/detect-structure", async (req, res) => {
   try {
     const ai = getGeminiClient();
-    const { subjectName, text, attachments } = req.body ?? {};
+    const { subjectName, text, attachments, contentLanguage } = req.body ?? {};
+    const lang = resolveContentLanguage(contentLanguage);
+    const isEn = lang === "en";
     const safeAttachments = sanitizeAttachments(attachments);
-    const safeName = String(subjectName || "Asignatura").slice(0, 120);
+    const safeName = asBoundedString(subjectName, 120, isEn ? "Subject" : "Asignatura");
     const fullText = typeof text === "string" ? text.trim() : "";
 
     if (!fullText && safeAttachments.length === 0) {
@@ -1577,7 +1619,7 @@ app.post("/api/ai/detect-structure", async (req, res) => {
       return;
     }
 
-    const cacheKey = makeStructureCacheKey(safeName, fullText, safeAttachments);
+    const cacheKey = makeStructureCacheKey(safeName, fullText, safeAttachments, lang);
     const cached = structureCache.get(cacheKey);
     if (cached && Date.now() - cached.cachedAt < STRUCTURE_CACHE_TTL_MS) {
       structureCache.delete(cacheKey);
@@ -1624,22 +1666,33 @@ app.post("/api/ai/detect-structure", async (req, res) => {
       batchAttachments: AttachmentInput[],
       batchLabel?: string
     ): Promise<RawDetectedBlock[]> => {
-      const prompt = `Analiza el documento o temario de la asignatura "${safeName}"${
-        batchLabel ? ` (${batchLabel})` : ""
-      }.
+      const prompt = isEn
+        ? `Analyze the syllabus or document for the subject "${safeName}"${
+            batchLabel ? ` (${batchLabel})` : ""
+          }.
+Identify the main blocks (units/modules) and their key topics in English.
+Ignore cover pages, empty tables of contents, bibliographies, or credits.
+Each block must have a clear name and colorHex (choose from #38BDF8, #2DD4BF, #C084FC, #F59E0B, #22C55E, #6366F1).
+Each topic must include a concrete name and a brief description (1 sentence) in English.${
+            batchText ? `\n\nTEXT CONTENT:\n${batchText}` : ""
+          }`
+        : `Analiza el documento o temario de la asignatura "${safeName}"${
+            batchLabel ? ` (${batchLabel})` : ""
+          }.
 Identifica los bloques (unidades/módulos) y sus temas principales en español.
 Ignora portadas, índices vacíos, bibliografía o créditos.
 Cada bloque debe tener un nombre claro y colorHex (elige entre #38BDF8, #2DD4BF, #C084FC, #F59E0B, #22C55E, #6366F1).
 Cada tema debe incluir un nombre concreto y una descripción breve (1 frase).${
-        batchText ? `\n\nCONTENIDO DE TEXTO:\n${batchText}` : ""
-      }`;
+            batchText ? `\n\nCONTENIDO DE TEXTO:\n${batchText}` : ""
+          }`;
 
       const interaction = await callGeminiWithRetry(
         () =>
           ai.interactions.create({
             model: MODEL_NAME,
-            system_instruction:
-              "Eres un profesor universitario experto en estructurar temarios en español. Responde de forma concisa y estrictamente siguiendo el esquema JSON pedido.",
+            system_instruction: isEn
+              ? "You are a university professor experienced in structuring academic syllabi in English. Respond concisely and strictly follow the requested JSON schema."
+              : "Eres un profesor universitario experto en estructurar temarios en español. Responde de forma concisa y estrictamente siguiendo el esquema JSON pedido.",
             input: buildContentBlocks(prompt, batchAttachments) as never,
             generation_config: { thinking_level: "minimal" },
             store: false,
@@ -1733,9 +1786,10 @@ Cada tema debe incluir un nombre concreto y una descripción breve (1 frase).${
 app.post("/api/ai/summarize-style", async (req, res) => {
   try {
     const ai = getGeminiClient();
-    const { subjectName, text, attachments } = req.body ?? {};
+    const { subjectName, text, attachments, contentLanguage } = req.body ?? {};
+    const isEn = resolveContentLanguage(contentLanguage) === "en";
     const safeAttachments = sanitizeAttachments(attachments);
-    const safeName = String(subjectName || "Asignatura").slice(0, 120);
+    const safeName = asBoundedString(subjectName, 120, isEn ? "Subject" : "Asignatura");
     const safeText = typeof text === "string" ? text.slice(0, 18000) : "";
 
     if (!safeText && safeAttachments.length === 0) {
@@ -1746,16 +1800,21 @@ app.post("/api/ai/summarize-style", async (req, res) => {
       return;
     }
 
-    const prompt = `Analiza estas preguntas tipo examen de la asignatura "${safeName}" y resume en español (máximo 120 palabras) el estilo exacto de redacción: longitud habitual de los enunciados, tipo de trampas o distractores frecuentes, nivel de cálculo o aplicación práctica y tono académico, para poder imitar fielmente este estilo al crear nuevas preguntas.${
-      safeText ? `\n\nPREGUNTAS DE REFERENCIA:\n${safeText}` : ""
-    }`;
+    const prompt = isEn
+      ? `Analyze these exam questions for the subject "${safeName}" and summarize in English (maximum 120 words) the exact writing style: typical stem length, frequent traps or distractors, level of calculation or practical application, and academic tone, so future questions can faithfully mimic this style.${
+          safeText ? `\n\nREFERENCE QUESTIONS:\n${safeText}` : ""
+        }`
+      : `Analiza estas preguntas tipo examen de la asignatura "${safeName}" y resume en español (máximo 120 palabras) el estilo exacto de redacción: longitud habitual de los enunciados, tipo de trampas o distractores frecuentes, nivel de cálculo o aplicación práctica y tono académico, para poder imitar fielmente este estilo al crear nuevas preguntas.${
+          safeText ? `\n\nPREGUNTAS DE REFERENCIA:\n${safeText}` : ""
+        }`;
 
     const interaction = await callGeminiWithRetry(
       () =>
         ai.interactions.create({
           model: MODEL_NAME,
-          system_instruction:
-            "Eres un especialista en evaluación universitaria. Resume el estilo de examen de forma concisa y práctica en español.",
+          system_instruction: isEn
+            ? "You are a university assessment specialist. Summarize the exam style concisely and practically in English."
+            : "Eres un especialista en evaluación universitaria. Resume el estilo de examen de forma concisa y práctica en español.",
           input: buildContentBlocks(prompt, safeAttachments) as never,
           generation_config: { thinking_level: "minimal" },
           store: false,
@@ -1803,9 +1862,9 @@ app.post("/api/ai/detect-figures", async (req, res) => {
   try {
     const ai = getGeminiClient();
     const { subjectName, role, pages, treeSchema } = req.body ?? {};
-    const safeName = String(subjectName || "Asignatura").slice(0, 120);
+    const safeName = asBoundedString(subjectName, 120, "Asignatura");
     const safeRole = role === "official" ? "official" : "theory";
-    const safeTree = String(treeSchema || "").slice(0, 6000);
+    const safeTree = asBoundedString(treeSchema, 6000);
 
     if (!Array.isArray(pages) || pages.length === 0) {
       sendJsonGzipped(req, res, 200, { figures: [] });
@@ -1816,14 +1875,19 @@ app.post("/api/ai/detect-figures", async (req, res) => {
     for (const rawPage of pages.slice(0, 32)) {
       const p = rawPage as { pageNumber?: unknown; mimeType?: unknown; base64?: unknown };
       const pageNumber = Number(p?.pageNumber);
-      const mimeType = String(p?.mimeType || "image/jpeg").trim().toLowerCase();
-      const base64 = typeof p?.base64 === "string" ? p.base64 : "";
+      const mimeType =
+        typeof p?.mimeType === "string"
+          ? p.mimeType.trim().toLowerCase()
+          : "image/jpeg";
+      const base64 =
+        typeof p?.base64 === "string" ? p.base64.replace(/\s+/g, "") : "";
       if (
         !Number.isInteger(pageNumber) ||
         pageNumber < 1 ||
         !ALLOWED_PAGE_IMAGE_MIMES.has(mimeType) ||
         base64.length < 100 ||
-        base64.length > 4 * 1024 * 1024
+        base64.length > 4 * 1024 * 1024 ||
+        !BASE64_CONTENT_RE.test(base64)
       ) {
         continue;
       }
@@ -1902,9 +1966,36 @@ app.post("/api/ai/detect-figures", async (req, res) => {
       }
       blocks.push({
         type: "text",
-        text: `Examina las páginas ${pageListStr} de un PDF de ${
-          safeRole === "official" ? "examen tipo test" : "teoría/apuntes"
-        } de "${safeName}".
+        text:
+          req.body?.contentLanguage === "en"
+            ? `Examine pages ${pageListStr} of a ${
+                safeRole === "official" ? "multiple-choice exam" : "lecture notes/theory"
+              } PDF for "${safeName}".
+Locate ALL relevant academic figures useful for exam questions: charts, curves, data tables, medical images or clinical cases (X-rays, ECG, photos, microscopy), diagrams, schematics, circuits, or blueprints.
+STRICTLY IGNORE: university logos, decorative icons, watermarks, page numbers, headers/footers, borders, and blocks containing only normal text paragraphs.
+
+For each figure found return:
+- pageNumber: exact page number indicated above.
+- box_2d: [ymin, xmin, ymax, xmax] as normalized integer coordinates from 0 to 1000 tightly wrapping the full figure (including axes, legends, or figure titles attached to it).
+- title: short descriptive title in English (e.g. "Oxygen-hemoglobin dissociation curve").
+- caption: brief description (1 sentence) in English of what it shows or key values/structures.
+- kind: "chart" | "table" | "clinical" | "diagram" | "image".
+- keywords: 3 to 6 English keywords useful to match this figure with future exam questions.
+${
+  safeRole === "official"
+    ? "- questionHint: question number or opening phrase associated with this image (if applicable)."
+    : ""
+}
+${
+  safeTree
+    ? `- If it clearly matches a block/topic in this tree, use its exact IDs in blockId and topicId; otherwise leave them empty:\n${safeTree}`
+    : ""
+}
+
+If a page contains no relevant academic figure, do not invent any.`
+            : `Examina las páginas ${pageListStr} de un PDF de ${
+                safeRole === "official" ? "examen tipo test" : "teoría/apuntes"
+              } de "${safeName}".
 Localiza TODAS las figuras académicas relevantes útiles para preguntas de examen: gráficas, curvas, tablas de datos, imágenes médicas o casos clínicos (radiografías, ECG, fotos, microscopía), diagramas, esquemas, circuitos o planos.
 IGNORA estrictamente: logotipos universitarios, iconos decorativos, marcas de agua, números de página, encabezados/pies de página, bordes y bloques que solo contienen párrafos de texto normal.
 
@@ -1934,7 +2025,9 @@ Si una página no contiene ninguna figura académica relevante, no inventes ning
           ai.interactions.create({
             model: MODEL_NAME,
             system_instruction:
-              "Eres un especialista en visión artificial académica. Detecta con precisión figuras, gráficas, tablas, diagramas e imágenes clínicas en páginas de PDF y devuelve estrictamente JSON conforme al esquema.",
+              req.body?.contentLanguage === "en"
+                ? "You are an academic computer vision specialist. Accurately detect figures, charts, tables, diagrams, and clinical images on PDF pages and return strictly JSON matching the schema."
+                : "Eres un especialista en visión artificial académica. Detecta con precisión figuras, gráficas, tablas, diagramas e imágenes clínicas en páginas de PDF y devuelve estrictamente JSON conforme al esquema.",
             input: blocks as never,
             generation_config: { thinking_level: "minimal" },
             store: false,
@@ -2034,8 +2127,10 @@ app.post("/api/ai/generate-questions", async (req, res) => {
       figureCatalog,
       examFiguresCatalog,
       attachments,
+      contentLanguage,
     } = req.body ?? {};
 
+    const isEn = resolveContentLanguage(contentLanguage) === "en";
     const safeAttachments = sanitizeAttachments(attachments, true);
     const rawCount = Number(count);
     const hasExplicitCount = Number.isFinite(rawCount) && rawCount > 0;
@@ -2044,21 +2139,25 @@ app.post("/api/ai/generate-questions", async (req, res) => {
       : null;
     const safeTypes: string[] =
       Array.isArray(types) && types.length
-        ? types.filter((t: string) => ["single", "tf", "multi"].includes(t))
+        ? types.filter(
+            (t): t is string =>
+              typeof t === "string" && ["single", "tf", "multi"].includes(t)
+          )
         : ["single"];
-    const safeName = String(subjectName || "Asignatura").slice(0, 120);
-    const safeTree = String(treeSchema || "").slice(0, 10000);
-    const safeChunks = String(chunksText || "").slice(0, 26000);
-    const safeAvoid = String(avoidList || "").slice(0, 20000);
+    const safeName = asBoundedString(subjectName, 120, isEn ? "Subject" : "Asignatura");
+    const safeTree = asBoundedString(treeSchema, 10000);
+    const safeChunks = asBoundedString(chunksText, 26000);
+    const safeAvoid = asBoundedString(avoidList, 20000);
     const safeExcludePrompts: string[] = Array.isArray(excludePrompts)
       ? excludePrompts
-          .map((p) => String(p || "").trim().slice(0, 160))
+          .filter((p): p is string => typeof p === "string")
+          .map((p) => p.trim().slice(0, 160))
           .filter(Boolean)
           .slice(-250)
       : [];
-    const safeStyle = String(styleSummary || "").slice(0, 1200);
-    const safeFigCatalog = String(figureCatalog || "").slice(0, 6000);
-    const safeExamFigs = String(examFiguresCatalog || "").slice(0, 4000);
+    const safeStyle = asBoundedString(styleSummary, 1200);
+    const safeFigCatalog = asBoundedString(figureCatalog, 6000);
+    const safeExamFigs = asBoundedString(examFiguresCatalog, 4000);
     const wantStyleSummary = Boolean(includeStyleSummary);
 
     if (!safeChunks && safeAttachments.length === 0) {
@@ -2069,25 +2168,75 @@ app.post("/api/ai/generate-questions", async (req, res) => {
       return;
     }
 
-    const typesDesc = safeTypes
-      .map((t) =>
-        t === "single"
-          ? '"single" (4 opciones distintas, correctIndices con 1 entero entre 0 y 3)'
-          : t === "tf"
-            ? '"tf" (options exactamente ["Verdadero","Falso"], correctIndices con [0] o [1])'
-            : '"multi" (4 a 6 opciones distintas, correctIndices con 1..6 enteros únicos, idealmente 2 o más)'
-      )
-      .join(" | ");
+    const typesDesc = isEn
+      ? safeTypes
+          .map((t) =>
+            t === "single"
+              ? '"single" (4 distinct options, correctIndices with 1 integer from 0 to 3)'
+              : t === "tf"
+                ? '"tf" (options strictly ["True","False"], correctIndices with [0] or [1])'
+                : '"multi" (4 to 6 distinct options, correctIndices with 1..6 unique integers, ideally 2 or more)'
+          )
+          .join(" | ")
+      : safeTypes
+          .map((t) =>
+            t === "single"
+              ? '"single" (4 opciones distintas, correctIndices con 1 entero entre 0 y 3)'
+              : t === "tf"
+                ? '"tf" (options exactamente ["Verdadero","Falso"], correctIndices con [0] o [1])'
+                : '"multi" (4 a 6 opciones distintas, correctIndices con 1..6 enteros únicos, idealmente 2 o más)'
+          )
+          .join(" | ");
 
-    const diffMap: Record<string, string> = {
-      basic: "básico (definiciones y conceptos clave directos)",
-      exam: "nivel examen universitario (aplicación práctica y distractores plausibles)",
-      hard: "difícil (casos límite, trampas sutiles y razonamiento profundo)",
-      mimic: "imitando fielmente el estilo, dificultad y distractores del examen oficial",
-    };
+    const diffMap: Record<string, string> = isEn
+      ? {
+          basic: "basic (core definitions and direct concepts)",
+          exam: "university exam level (practical application and plausible distractors)",
+          hard: "hard (edge cases, subtle traps, and deep reasoning)",
+          mimic: "faithfully mimicking the style, difficulty, and distractors of the official exam",
+        }
+      : {
+          basic: "básico (definiciones y conceptos clave directos)",
+          exam: "nivel examen universitario (aplicación práctica y distractores plausibles)",
+          hard: "difícil (casos límite, trampas sutiles y razonamiento profundo)",
+          mimic: "imitando fielmente el estilo, dificultad y distractores del examen oficial",
+        };
 
     let taskLine = "";
-    if (role === "official") {
+    if (isEn) {
+      if (role === "official") {
+        if (mode === "official") {
+          const contClause =
+            safeExcludePrompts.length > 0
+              ? ` CONTINUATION: ${safeExcludePrompts.length} questions have already been extracted (listed below under ALREADY EXTRACTED). SKIP all of them and extract the NEXT questions appearing later in the document without repeating any.`
+              : "";
+          taskLine = safeCount
+            ? `EXTRACT verbatim up to ${safeCount} multiple-choice questions from the attached PDF with verified correct answers and a clear explanation in English.${contClause} If two questions look similar but change data, numbers, scenarios, or options, KEEP BOTH; only skip 100% identical duplicates. Use origin="official".`
+            : `EXTRACT verbatim all complete and clear multiple-choice questions from the attached PDF (up to ${OFFICIAL_EXTRACTION_CAP} per batch for fast response), with verified correct answers and a clear explanation in English.${contClause} If two questions look similar but change data, numbers, scenarios, or options, KEEP BOTH; only skip 100% identical duplicates. Use origin="official".`;
+        } else if (mode === "mixed") {
+          const pct = Math.max(0, Math.min(100, Number(officialPct) || 50));
+          taskLine = safeCount
+            ? `Return exactly ${safeCount} questions: approx. ${pct}% extracted verbatim (origin="official") and ${
+                100 - pct
+              }% new variants inspired by the document in English (origin="variant").`
+            : `Use the document as a base: combine approx. ${pct}% verbatim extracted questions (origin="official") and ${
+                100 - pct
+              }% new variants covering its key concepts in English (10 to 18 questions total depending on length).`;
+        } else {
+          taskLine = safeCount
+            ? `Create ${safeCount} NEW VARIANT questions in English (changing numbers, scenarios, and wording) based on the attached official questions. Use origin="variant".`
+            : `Use the attached document to create NEW VARIANT questions in English (changing numbers, scenarios, and wording) covering its key concepts (10 to 16 questions depending on length). Use origin="variant".`;
+        }
+      } else {
+        taskLine = safeCount
+          ? `Generate exactly ${safeCount} NEW and diverse questions in English from the provided theory (level: ${
+              diffMap[String(difficulty)] || diffMap.exam
+            }). Use origin="variant".`
+          : `Use the provided theory blocks and sections to generate a comprehensive, varied set of NEW questions in English covering the different concepts (10 to 18 questions balanced across the blocks/topics present, level: ${
+              diffMap[String(difficulty)] || diffMap.exam
+            }). Use origin="variant".`;
+      }
+    } else if (role === "official") {
       if (mode === "official") {
         const contClause =
           safeExcludePrompts.length > 0
@@ -2121,10 +2270,19 @@ app.post("/api/ai/generate-questions", async (req, res) => {
     }
 
     const styleTaskLine = wantStyleSummary
-      ? `\n\nAdemás, rellena "styleSummary" con un resumen breve en español (máximo 110 palabras) del estilo exacto de redacción de este examen: longitud habitual, tipo de trampas o distractores frecuentes, nivel de cálculo o aplicación práctica y tono académico.`
+      ? isEn
+        ? `\n\nAlso fill "styleSummary" with a brief summary in English (maximum 110 words) of the exact writing style of this exam: typical length, frequent traps or distractors, level of calculation or practical application, and academic tone.`
+        : `\n\nAdemás, rellena "styleSummary" con un resumen breve en español (máximo 110 palabras) del estilo exacto de redacción de este examen: longitud habitual, tipo de trampas o distractores frecuentes, nivel de cálculo o aplicación práctica y tono académico.`
       : "";
 
-    const visualInstructions = `
+    const visualInstructions = isEn
+      ? `
+VISUAL CONTENT (PDF CROPS & AI CHARTS/TABLES):
+- If an official or generated question refers to a figure, chart, table, or clinical case from the current exam PDF (listed below) or the theory visual library, place its exact ID in "matchedFigureId".
+- If a new/variant question (origin="variant" or "extra") truly requires interpreting continuous numerical data, reading a curve/distribution, or comparing a clinical/multidimensional table and NO exact figure can be reused, include "generatedVisual" with a chart ("chart": chartKind "bar"|"line"|"scatter") or "table" with coherent values, labeled axes, and exact units (in English).
+- DO NOT generate artificial charts or tables for purely textual or legal questions (e.g., simple fractions, deadlines, or short lists of requirements).
+- If the question does NOT need visual support, leave "matchedFigureId" as "" and omit "generatedVisual".`
+      : `
 CONTENIDO VISUAL (RECORTES DE PDF Y GRÁFICAS/TABLAS IA):
 - Si una pregunta oficial o generada se refiere a una figura, gráfica, tabla o caso clínico del PDF de examen actual (listadas abajo) o de la Biblioteca visual de teoría, pon su ID exacto en "matchedFigureId".
 - Si una pregunta nueva/variante (origin="variant" o "extra") exige realmente interpretar datos numéricos continuos, leer una curva/distribución o comparar un cuadro clínico/tabla multidimensional y NO hay una figura exacta que reutilizar, incluye "generatedVisual" con un gráfico ("chart": chartKind "bar"|"line"|"scatter") o tabla ("table") con valores coherentes, ejes etiquetados y unidades exactas.
@@ -2133,12 +2291,38 @@ CONTENIDO VISUAL (RECORTES DE PDF Y GRÁFICAS/TABLAS IA):
 
     const excludeBlock =
       safeExcludePrompts.length > 0
-        ? `\nYA EXTRAÍDAS EN TANDAS ANTERIORES (OMITIR Y CONTINUAR DESPUÉS DE ELLAS):\n${safeExcludePrompts
-            .map((p, i) => `${i + 1}. ${p}`)
-            .join("\n")}\n`
+        ? isEn
+          ? `\nALREADY EXTRACTED IN PREVIOUS BATCHES (SKIP AND CONTINUE AFTER THEM):\n${safeExcludePrompts
+              .map((p, i) => `${i + 1}. ${p}`)
+              .join("\n")}\n`
+          : `\nYA EXTRAÍDAS EN TANDAS ANTERIORES (OMITIR Y CONTINUAR DESPUÉS DE ELLAS):\n${safeExcludePrompts
+              .map((p, i) => `${i + 1}. ${p}`)
+              .join("\n")}\n`
         : "";
 
-    const prompt = `Eres un profesor universitario riguroso creando un banco de preguntas tipo test en español para "${safeName}".
+    const prompt = isEn
+      ? `You are a rigorous university professor creating a multiple-choice question bank in English for "${safeName}".
+
+TASK: ${taskLine}
+ALLOWED TYPES (balance evenly): ${typesDesc}.${styleTaskLine}
+${safeStyle ? `\nEXAM STYLE TO MIMIC:\n${safeStyle}\n` : ""}
+CLOSED TREE OF BLOCKS AND TOPICS (use the EXACT IDs listed below; if unsure use topicId="unclassified" and classificationConfidence="low"):
+${safeTree || 'No prior tree: use blockId="" and topicId="unclassified" and classificationConfidence="low".'}
+${safeExamFigs ? `\nCROPPED FIGURES FROM THIS EXAM PDF (priority if the question belongs to them):\n${safeExamFigs}\n` : ""}
+${safeFigCatalog ? `\nSAVED THEORY VISUAL LIBRARY (use matchedFigureId if the question asks about or references a theory figure/clinical case/chart):\n${safeFigCatalog}\n` : ""}
+${visualInstructions}
+${excludeBlock}${safeAvoid ? `\nANTI-REPETITION (DO NOT repeat or rephrase these concepts/prompts):\n${safeAvoid}\n` : ""}
+${safeChunks ? `\nREFERENCE MATERIAL:\n${safeChunks}\n` : ""}
+
+Strict rules:
+- All questions, options, concepts, and explanations MUST be written in clear academic English.
+- If a source PDF is in English or another language, keep the questions, options, and explanations strictly in English.
+- Do not include any "id" field.
+- "options" must contain between 2 and 6 non-empty, distinct strings.
+- "correctIndices" must contain valid 0-based integer indices within "options".
+- "sourceSection" indicates the section or page if known; "sourceQuote" a brief verbatim quote (<=15 words) if applicable.
+- "visualText" only for plain text or short code; if using matchedFigureId or generatedVisual leave visualText empty.`
+      : `Eres un profesor universitario riguroso creando un banco de preguntas tipo test en español para "${safeName}".
 
 TAREA: ${taskLine}
 TIPOS PERMITIDOS (reparte equilibradamente): ${typesDesc}.${styleTaskLine}
@@ -2265,8 +2449,9 @@ Reglas estrictas:
       () =>
         ai.interactions.create({
           model: MODEL_NAME,
-          system_instruction:
-            "Eres un profesor universitario que genera y extrae preguntas tipo test verificadas en español. Devuelve exclusivamente JSON conforme al esquema.",
+          system_instruction: isEn
+            ? "You are a university professor who generates and extracts verified multiple-choice questions in English. Return exclusively JSON matching the schema."
+            : "Eres un profesor universitario que genera y extrae preguntas tipo test verificadas en español. Devuelve exclusivamente JSON conforme al esquema.",
           input: buildContentBlocks(prompt, safeAttachments) as never,
           generation_config: { thinking_level: "low" },
           store: false,

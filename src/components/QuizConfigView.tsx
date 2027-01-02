@@ -15,6 +15,7 @@ import {
   formatPenalty,
   getScopedPools,
 } from "../lib/quizEngine";
+import { formatDecimal, useLanguage, type UiLanguage } from "../i18n";
 import type {
   Block,
   ExamHistory,
@@ -56,14 +57,25 @@ interface QuizConfigViewProps {
   onNotify: (msg: string, tone?: "info" | "warn" | "bad" | "ok") => void;
 }
 
-const PENALTY_PRESETS = [
-  { value: "0", label: "Sin penalización (0)" },
-  { value: "0.25", label: "−1/4 (−0,25)" },
-  { value: "0.333333", label: "−1/3 (−0,33)" },
-  { value: "0.5", label: "−1/2 (−0,50)" },
-  { value: "1", label: "−1,00" },
-  { value: "custom", label: "Personalizada…" },
-];
+function getPenaltyPresets(lang: UiLanguage) {
+  return lang === "en"
+    ? [
+        { value: "0", label: "No penalty (0)" },
+        { value: "0.25", label: "−1/4 (−0.25)" },
+        { value: "0.333333", label: "−1/3 (−0.33)" },
+        { value: "0.5", label: "−1/2 (−0.50)" },
+        { value: "1", label: "−1.00" },
+        { value: "custom", label: "Custom…" },
+      ]
+    : [
+        { value: "0", label: "Sin penalización (0)" },
+        { value: "0.25", label: "−1/4 (−0,25)" },
+        { value: "0.333333", label: "−1/3 (−0,33)" },
+        { value: "0.5", label: "−1/2 (−0,50)" },
+        { value: "1", label: "−1,00" },
+        { value: "custom", label: "Personalizada…" },
+      ];
+}
 
 function matchPenaltyPreset(val: number): { preset: string; custom: string } {
   const presets = [0, 0.25, 0.333333, 0.5, 1];
@@ -89,11 +101,12 @@ function ScopeSelector({
   hasProceduralBank: boolean;
   types: QuestionType[];
 }) {
+  const { tr } = useLanguage();
   const modes: Array<{ id: ScopeMode; label: string }> = [
-    { id: "all", label: "Asignatura" },
-    { id: "block", label: "Bloque" },
-    { id: "topic", label: "Tema" },
-    { id: "custom", label: "Varios" },
+    { id: "all", label: tr("Asignatura", "Subject") },
+    { id: "block", label: tr("Bloque", "Block") },
+    { id: "topic", label: tr("Tema", "Topic") },
+    { id: "custom", label: tr("Varios", "Multiple") },
   ];
 
   const sortedBlocks = [...blocks].sort((a, b) => a.orderIndex - b.orderIndex);
@@ -165,7 +178,8 @@ function ScopeSelector({
             );
             return (
               <option key={b.id} value={b.id}>
-                {b.name} ({p.allStatic.length} preg. · {p.totalOfficialInScope} of.
+                {b.name} ({p.allStatic.length} {tr("preg.", "q.")} · {p.totalOfficialInScope}{" "}
+                {tr("of.", "off.")}
                 {p.hasInfiniteVariants ? " · ∞" : ""})
               </option>
             );
@@ -207,7 +221,8 @@ function ScopeSelector({
                   );
                   return (
                     <option key={t.id} value={t.id}>
-                      {t.name} ({p.allStatic.length} preg. · {p.totalOfficialInScope} of.
+                      {t.name} ({p.allStatic.length} {tr("preg.", "q.")} · {p.totalOfficialInScope}{" "}
+                      {tr("of.", "off.")}
                       {p.hasInfiniteVariants ? " · ∞" : ""})
                     </option>
                   );
@@ -275,6 +290,7 @@ function MultiCriterionBox({
   onChangeCriterion: (c: MultiCriterion) => void;
   onChangeFloor: (f: PartialFloor) => void;
 }) {
+  const { lang, tr } = useLanguage();
   return (
     <div
       className={`rounded-xl border p-3 text-xs ${
@@ -285,7 +301,12 @@ function MultiCriterionBox({
     >
       <div className="flex items-center gap-1.5 font-bold text-[var(--accent-amber)]">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-        <span>Elige el criterio obligatorio para selección múltiple</span>
+        <span>
+          {tr(
+            "Elige el criterio obligatorio para selección múltiple",
+            "Choose the required grading rule for multiple choice"
+          )}
+        </span>
       </div>
       <div className="mt-2 space-y-1.5">
         <label className="flex min-h-[38px] cursor-pointer items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2">
@@ -296,9 +317,14 @@ function MultiCriterionBox({
             onChange={() => onChangeCriterion("all_or_nothing")}
           />
           <span>
-            <strong className="text-[var(--text)]">Todo o nada:</strong> +1 solo
-            con el conjunto exacto; otro intento puntúa{" "}
-            <span className="font-mono">{formatPenalty(penalty)}</span>.
+            <strong className="text-[var(--text)]">
+              {tr("Todo o nada:", "All or nothing:")}
+            </strong>{" "}
+            {tr(
+              "+1 solo con el conjunto exacto; otro intento puntúa",
+              "+1 only for the exact set; any other attempt scores"
+            )}{" "}
+            <span className="font-mono">{formatPenalty(penalty, lang)}</span>.
           </span>
         </label>
         <label className="flex min-h-[38px] cursor-pointer items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2">
@@ -309,21 +335,26 @@ function MultiCriterionBox({
             onChange={() => onChangeCriterion("partial")}
           />
           <span>
-            <strong className="text-[var(--text)]">Parcial proporcional:</strong>{" "}
-            +1/k por correcta y −1/k por incorrecta marcada.
+            <strong className="text-[var(--text)]">
+              {tr("Parcial proporcional:", "Proportional partial:")}
+            </strong>{" "}
+            {tr(
+              "+1/k por correcta y −1/k por incorrecta marcada.",
+              "+1/k per right option and −1/k per wrong option selected."
+            )}
           </span>
         </label>
       </div>
       {criterion === "partial" && (
         <div className="mt-2 flex flex-wrap items-center gap-3 pl-1 text-[11px] text-[var(--text-muted)]">
-          <span>Suelo mínimo:</span>
+          <span>{tr("Suelo mínimo:", "Minimum floor:")}</span>
           <label className="inline-flex cursor-pointer items-center gap-1.5">
             <input
               type="radio"
               checked={floor === "zero"}
               onChange={() => onChangeFloor("zero")}
             />
-            <span>0 puntos</span>
+            <span>{tr("0 puntos", "0 points")}</span>
           </label>
           <label className="inline-flex cursor-pointer items-center gap-1.5">
             <input
@@ -331,7 +362,7 @@ function MultiCriterionBox({
               checked={floor === "penalty"}
               onChange={() => onChangeFloor("penalty")}
             />
-            <span className="font-mono">{formatPenalty(penalty)}</span>
+            <span className="font-mono">{formatPenalty(penalty, lang)}</span>
           </label>
         </div>
       )}
@@ -350,6 +381,8 @@ export function QuizConfigView({
   onGoToFiles,
   onNotify,
 }: QuizConfigViewProps) {
+  const { lang, tr } = useLanguage();
+  const penaltyPresets = useMemo(() => getPenaltyPresets(lang), [lang]);
   const [selectedMode, setSelectedMode] = useState<"exam" | "study" | null>(null);
 
   // Estado Examen
@@ -455,13 +488,22 @@ export function QuizConfigView({
 
   const handleLaunchExam = () => {
     if (exTypes.length === 0) {
-      onNotify("Selecciona al menos un tipo de pregunta para el examen.", "warn");
+      onNotify(
+        tr(
+          "Selecciona al menos un tipo de pregunta para el examen.",
+          "Select at least one question type for the exam."
+        ),
+        "warn"
+      );
       return;
     }
     if (exTypes.includes("multi") && !exCrit) {
       setExCritErr(true);
       onNotify(
-        "Elige el criterio de corrección para Selección Múltiple antes de empezar.",
+        tr(
+          "Elige el criterio de corrección para Selección Múltiple antes de empezar.",
+          "Choose the grading rule for Multiple Choice before starting."
+        ),
         "warn"
       );
       return;
@@ -484,13 +526,22 @@ export function QuizConfigView({
 
   const handleLaunchStudy = () => {
     if (stTypes.length === 0) {
-      onNotify("Selecciona al menos un tipo de pregunta para estudiar.", "warn");
+      onNotify(
+        tr(
+          "Selecciona al menos un tipo de pregunta para estudiar.",
+          "Select at least one question type to study."
+        ),
+        "warn"
+      );
       return;
     }
     if (stTypes.includes("multi") && !stCrit) {
       setStCritErr(true);
       onNotify(
-        "Elige el criterio de corrección para Selección Múltiple antes de empezar.",
+        tr(
+          "Elige el criterio de corrección para Selección Múltiple antes de empezar.",
+          "Choose the grading rule for Multiple Choice before starting."
+        ),
         "warn"
       );
       return;
@@ -570,13 +621,19 @@ export function QuizConfigView({
         const priority = wrongSum * 3 + unseenCount;
         const reason =
           wrongSum > 0
-            ? `${wrongSum} fallo${wrongSum === 1 ? "" : "s"} por afianzar`
+            ? tr(
+                `${wrongSum} fallo${wrongSum === 1 ? "" : "s"} por afianzar`,
+                `${wrongSum} mistake${wrongSum === 1 ? "" : "s"} to review`
+              )
             : unseenCount > 0
-              ? `${unseenCount} inédita${unseenCount === 1 ? "" : "s"}`
-              : `${qs.length} en repaso`;
+              ? tr(
+                  `${unseenCount} inédita${unseenCount === 1 ? "" : "s"}`,
+                  `${unseenCount} unseen`
+                )
+              : tr(`${qs.length} en repaso`, `${qs.length} to practice`);
         return {
           topic: t,
-          blockName: block?.name || "Sin bloque",
+          blockName: block?.name || tr("Sin bloque", "No block"),
           colorHex: block?.colorHex || "var(--primary)",
           pendingCount: qs.length,
           wrongSum,
@@ -602,7 +659,7 @@ export function QuizConfigView({
       blockRows,
       suggestedTopics,
     };
-  }, [questions, examHistory, blocks, topics, subject.passScore]);
+  }, [questions, examHistory, blocks, topics, subject.passScore, tr]);
 
   const openStudyWithScope = (scope: ScopeSelection) => {
     setStScope(scope);
@@ -642,10 +699,22 @@ export function QuizConfigView({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-amber)]/50 bg-[var(--accent-amber)]/10 p-4">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold text-[var(--accent-amber)]">
-              Esta asignatura todavía no tiene preguntas para hacer test
+              {tr(
+                "Esta asignatura todavía no tiene preguntas para hacer test",
+                "This subject has no questions yet"
+              )}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-[var(--text)]/90">
-              Subir un archivo de teoría o examen guarda el documento como base; para empezar a practicar ve a <strong>Archivos e IA</strong>, genera preguntas desde tus bloques de teoría y pulsa <strong>Guardar e ir a Test</strong>.
+              {tr(
+                "Subir un archivo de teoría o examen guarda el documento como base; para empezar a practicar ve a ",
+                "Uploading a theory or exam file saves the source document; to start practicing go to "
+              )}
+              <strong>{tr("Archivos e IA", "Files & AI")}</strong>
+              {tr(
+                ", genera preguntas desde tus bloques de teoría y pulsa ",
+                ", generate questions from your theory blocks and click "
+              )}
+              <strong>{tr("Guardar e ir a Test", "Save & go to Quiz")}</strong>.
             </p>
           </div>
           {onGoToFiles && (
@@ -654,7 +723,7 @@ export function QuizConfigView({
               onClick={onGoToFiles}
               className="inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white transition-colors hover:bg-[var(--primary-hover)] whitespace-nowrap"
             >
-              <span>Ir a Archivos e IA</span>
+              <span>{tr("Ir a Archivos e IA", "Go to Files & AI")}</span>
             </button>
           )}
         </div>
@@ -670,9 +739,10 @@ export function QuizConfigView({
                   {subject.name}
                 </h1>
                 <p className="mt-1.5 text-xs text-[var(--text-muted)] tabular-nums sm:text-sm">
-                  {blocks.length} bloques · {topics.length} temas ·{" "}
-                  {questions.length} preguntas
-                  {subject.hasProceduralBank ? " + 3 generadores ∞" : ""}
+                  {blocks.length} {tr("bloques", "blocks")} · {topics.length}{" "}
+                  {tr("temas", "topics")} · {questions.length}{" "}
+                  {tr("preguntas", "questions")}
+                  {subject.hasProceduralBank ? tr(" + 3 generadores ∞", " + 3 generators ∞") : ""}
                 </p>
               </div>
 
@@ -682,16 +752,19 @@ export function QuizConfigView({
                     <div className="flex items-center gap-2">
                       <Target className="h-4 w-4 text-[var(--primary)]" />
                       <h2 className="text-[15px] font-bold text-[var(--text)]">
-                        Modo Examen Real
+                        {tr("Modo Examen Real", "Real Exam Mode")}
                       </h2>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                      Corrección diferida, cronómetro, banderas de revisión y nota sobre 10.
+                      {tr(
+                        "Corrección diferida, cronómetro, banderas de revisión y nota sobre 10.",
+                        "Deferred grading, timer, review flags, and score out of 10."
+                      )}
                     </p>
                     <p className="mt-2.5 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-                      {exCount} preg. ·{" "}
-                      {exTime === 0 ? "Sin lím." : `${exTime} min`} ·{" "}
-                      {formatPenalty(exPenalty)}
+                      {exCount} {tr("preg.", "q.")} ·{" "}
+                      {exTime === 0 ? tr("Sin lím.", "No limit") : `${exTime} min`} ·{" "}
+                      {formatPenalty(exPenalty, lang)}
                     </p>
                   </div>
                   <button
@@ -699,7 +772,7 @@ export function QuizConfigView({
                     onClick={() => setSelectedMode("exam")}
                     className="mt-4 inline-flex min-h-[38px] w-full items-center justify-center rounded-lg border border-[var(--primary)]/50 bg-transparent px-3 text-xs font-semibold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/8"
                   >
-                    Empezar examen
+                    {tr("Empezar examen", "Start exam")}
                   </button>
                 </div>
 
@@ -708,15 +781,18 @@ export function QuizConfigView({
                     <div className="flex items-center gap-2">
                       <BookOpen className="h-4 w-4 text-[var(--accent-teal)]" />
                       <h2 className="text-[15px] font-bold text-[var(--text)]">
-                        Modo Estudio
+                        {tr("Modo Estudio", "Study Mode")}
                       </h2>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                      Feedback inmediato, explicación con cita teórica y opción de reintentar.
+                      {tr(
+                        "Feedback inmediato, explicación con cita teórica y opción de reintentar.",
+                        "Instant feedback, explanations with source citations, and retry option."
+                      )}
                     </p>
                     <p className="mt-2.5 font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-                      {stLen === 0 ? "Continuo (∞)" : `${stLen} preg.`} ·{" "}
-                      {formatPenalty(stPenalty)}
+                      {stLen === 0 ? tr("Continuo (∞)", "Continuous (∞)") : `${stLen} ${tr("preg.", "q.")}`} ·{" "}
+                      {formatPenalty(stPenalty, lang)}
                     </p>
                   </div>
                   <button
@@ -724,7 +800,7 @@ export function QuizConfigView({
                     onClick={() => setSelectedMode("study")}
                     className="mt-4 inline-flex min-h-[38px] w-full items-center justify-center rounded-lg bg-[var(--primary)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--primary-hover)]"
                   >
-                    Empezar estudio
+                    {tr("Empezar estudio", "Start study")}
                   </button>
                 </div>
               </div>
@@ -735,7 +811,7 @@ export function QuizConfigView({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-semibold text-[var(--text)]">
-                    Evolución · Últimos exámenes
+                    {tr("Evolución · Últimos exámenes", "Progress · Recent exams")}
                   </p>
                   {dashboard.avgScore !== null ? (
                     <p className="mt-1.5 text-3xl font-bold tracking-tight tabular-nums">
@@ -746,7 +822,7 @@ export function QuizConfigView({
                             : "text-[var(--accent-bad)]"
                         }
                       >
-                        {dashboard.avgScore.toFixed(1).replace(".", ",")}
+                        {formatDecimal(dashboard.avgScore, 1, lang)}
                       </span>
                       <span className="ml-1.5 text-sm font-medium text-[var(--text-muted)]">
                         / 10
@@ -767,7 +843,10 @@ export function QuizConfigView({
                     viewBox={`0 0 ${sparkW} ${sparkH}`}
                     className="h-24 w-full overflow-visible"
                     role="img"
-                    aria-label="Evolución de notas en los últimos exámenes"
+                    aria-label={tr(
+                      "Evolución de notas en los últimos exámenes",
+                      "Score trend over recent exams"
+                    )}
                   >
                     <defs>
                       <linearGradient id="uniredSparkFill" x1="0" y1="0" x2="0" y2="1">
@@ -815,7 +894,7 @@ export function QuizConfigView({
                         >
                           <title>
                             {p.item.dateLabel}:{" "}
-                            {p.item.score10.toFixed(2).replace(".", ",")} / 10
+                            {formatDecimal(p.item.score10, 2, lang)} / 10
                           </title>
                         </circle>
                       );
@@ -823,18 +902,23 @@ export function QuizConfigView({
                   </svg>
                   <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
                     <span>
-                      Últimos {sparkPoints.length} examen
-                      {sparkPoints.length === 1 ? "" : "es"}
+                      {tr(
+                        `Últimos ${sparkPoints.length} examen${sparkPoints.length === 1 ? "" : "es"}`,
+                        `Last ${sparkPoints.length} exam${sparkPoints.length === 1 ? "" : "s"}`
+                      )}
                     </span>
                     <span>
-                      Aprobado: {dashboard.passScore.toFixed(1).replace(".", ",")}
+                      {tr("Aprobado:", "Pass:")} {formatDecimal(dashboard.passScore, 1, lang)}
                     </span>
                   </div>
                 </div>
               ) : (
                 <div className="mt-4 flex flex-1 flex-col justify-end border-t border-[var(--border-subtle)] pt-3">
                   <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                    Completa tu primer examen real para ver tu curva de evolución y nota media aquí.
+                    {tr(
+                      "Completa tu primer examen real para ver tu curva de evolución y nota media aquí.",
+                      "Complete your first real exam to see your score curve and average here."
+                    )}
                   </p>
                 </div>
               )}
@@ -853,10 +937,10 @@ export function QuizConfigView({
                 ) : null}
               </p>
               <p className="mt-0.5 text-xs font-medium text-[var(--text-muted)]">
-                Preguntas
+                {tr("Preguntas", "Questions")}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--text-muted)]/80 tabular-nums">
-                {dashboard.unseen} inéditas
+                {dashboard.unseen} {tr("inéditas", "unseen")}
               </p>
             </div>
 
@@ -865,7 +949,7 @@ export function QuizConfigView({
                 {dashboard.masteredPct}%
               </p>
               <p className="mt-0.5 text-xs font-medium text-[var(--text-muted)]">
-                Dominadas
+                {tr("Dominadas", "Mastered")}
               </p>
               <div className="mt-2 h-1 w-20 overflow-hidden rounded-full bg-[var(--surface3)]">
                 <div
@@ -880,10 +964,10 @@ export function QuizConfigView({
                 {subject.streak}
               </p>
               <p className="mt-0.5 text-xs font-medium text-[var(--text-muted)]">
-                Racha actual
+                {tr("Racha actual", "Current streak")}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--text-muted)]/80 tabular-nums">
-                Mejor: {subject.bestStreak}
+                {tr("Mejor:", "Best:")} {subject.bestStreak}
               </p>
             </div>
 
@@ -892,11 +976,13 @@ export function QuizConfigView({
                 {dashboard.reviewNeeded}
               </p>
               <p className="mt-0.5 text-xs font-medium text-[var(--text-muted)]">
-                Para repasar
+                {tr("Para repasar", "To review")}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--text-muted)]/80 tabular-nums">
-                {examHistory.length} examen
-                {examHistory.length === 1 ? "" : "es"}
+                {tr(
+                  `${examHistory.length} examen${examHistory.length === 1 ? "" : "es"}`,
+                  `${examHistory.length} exam${examHistory.length === 1 ? "" : "s"}`
+                )}
               </p>
             </div>
           </div>
@@ -907,10 +993,13 @@ export function QuizConfigView({
               <section className="bento-card rounded-2xl p-5">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-[var(--text)]">
-                    Bloques del temario
+                    {tr("Bloques del temario", "Syllabus blocks")}
                   </h2>
                   <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                    {blocks.length} bloque{blocks.length === 1 ? "" : "s"}
+                    {tr(
+                      `${blocks.length} bloque${blocks.length === 1 ? "" : "s"}`,
+                      `${blocks.length} block${blocks.length === 1 ? "" : "s"}`
+                    )}
                   </span>
                 </div>
 
@@ -952,10 +1041,10 @@ export function QuizConfigView({
               <section className="bento-card flex flex-col rounded-2xl p-5">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-[var(--text)]">
-                    Próxima acción sugerida
+                    {tr("Próxima acción sugerida", "Suggested next step")}
                   </h2>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    Prioridad de estudio
+                    {tr("Prioridad de estudio", "Study priority")}
                   </span>
                 </div>
 
@@ -985,7 +1074,7 @@ export function QuizConfigView({
                           </p>
                         </div>
                         <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--primary)] whitespace-nowrap">
-                          <span>Estudiar</span>
+                          <span>{tr("Estudiar", "Study")}</span>
                           <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                         </span>
                       </button>
@@ -995,8 +1084,14 @@ export function QuizConfigView({
                   <div className="mt-4 flex flex-1 flex-col items-start justify-center gap-3 text-xs text-[var(--text-muted)]">
                     <p className="leading-relaxed">
                       {dashboard.total === 0
-                        ? "Genera preguntas desde tus apuntes en Archivos e IA para recibir recomendaciones personalizadas por tema."
-                        : "¡Has dominado todas las preguntas del banco actual! Puedes activar «Incluir dominadas» o generar nuevas variantes."}
+                        ? tr(
+                            "Genera preguntas desde tus apuntes en Archivos e IA para recibir recomendaciones personalizadas por tema.",
+                            "Generate questions from your notes in Files & AI to get personalized topic recommendations."
+                          )
+                        : tr(
+                            "¡Has dominado todas las preguntas del banco actual! Puedes activar «Incluir dominadas» o generar nuevas variantes.",
+                            "You have mastered every question in the current bank! Enable “Include mastered” or generate new variants."
+                          )}
                     </p>
                     {dashboard.total === 0 && onGoToFiles && (
                       <button
@@ -1004,7 +1099,7 @@ export function QuizConfigView({
                         onClick={onGoToFiles}
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--primary-hover)]"
                       >
-                        <span>Ir a Archivos e IA</span>
+                        <span>{tr("Ir a Archivos e IA", "Go to Files & AI")}</span>
                         <ArrowRight className="h-3.5 w-3.5" />
                       </button>
                     )}
@@ -1024,7 +1119,7 @@ export function QuizConfigView({
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--text-muted)] transition-colors hover:border-[var(--primary)]/60 hover:text-[var(--text)]"
               >
                 <ArrowLeft className="h-4 w-4" />
-                <span>Volver al resumen</span>
+                <span>{tr("Volver al resumen", "Back to overview")}</span>
               </button>
               <span className="hidden truncate text-sm font-bold text-[var(--text)] sm:inline">
                 {subject.name}
@@ -1042,7 +1137,7 @@ export function QuizConfigView({
                 }`}
               >
                 <Target className="h-3.5 w-3.5" />
-                <span>Examen Real</span>
+                <span>{tr("Examen Real", "Real Exam")}</span>
               </button>
               <button
                 type="button"
@@ -1054,7 +1149,7 @@ export function QuizConfigView({
                 }`}
               >
                 <BookOpen className="h-3.5 w-3.5" />
-                <span>Modo Estudio</span>
+                <span>{tr("Modo Estudio", "Study Mode")}</span>
               </button>
             </div>
           </div>
@@ -1068,20 +1163,23 @@ export function QuizConfigView({
               <div>
                 <div className="flex items-center gap-2">
                   <Target className="h-5 w-5 text-[var(--accent-amber)]" />
-                  <h2 className="text-lg font-bold">Modo Examen Real</h2>
+                  <h2 className="text-lg font-bold">{tr("Modo Examen Real", "Real Exam Mode")}</h2>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                  Corrección diferida, cronómetro, paleta con banderas de revisión y nota sobre 10.
+                  {tr(
+                    "Corrección diferida, cronómetro, paleta con banderas de revisión y nota sobre 10.",
+                    "Deferred grading, timer, review flag palette, and score out of 10."
+                  )}
                 </p>
               </div>
               <span className="font-mono text-xs font-semibold text-[var(--accent-amber)] tabular-nums whitespace-nowrap">
-                {exCount} preg. · {formatPenalty(exPenalty)}
+                {exCount} {tr("preg.", "q.")} · {formatPenalty(exPenalty, lang)}
               </span>
             </div>
 
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                Alcance
+                {tr("Alcance", "Scope")}
               </span>
               <ScopeSelector
                 scope={exScope}
@@ -1097,7 +1195,7 @@ export function QuizConfigView({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                  Nº de preguntas
+                  {tr("Nº de preguntas", "Questions")}
                 </label>
                 <input
                   type="number"
@@ -1112,7 +1210,7 @@ export function QuizConfigView({
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                  Cronómetro
+                  {tr("Cronómetro", "Timer")}
                 </label>
                 <select
                   value={exTime}
@@ -1124,14 +1222,14 @@ export function QuizConfigView({
                       {m} min
                     </option>
                   ))}
-                  <option value={0}>Sin límite</option>
+                  <option value={0}>{tr("Sin límite", "No limit")}</option>
                 </select>
               </div>
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                Penalización por fallo
+                {tr("Penalización por fallo", "Wrong-answer penalty")}
               </label>
               <div className="flex gap-2">
                 <select
@@ -1139,7 +1237,7 @@ export function QuizConfigView({
                   onChange={(e) => setExPenPreset(e.target.value)}
                   className="min-h-[42px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]"
                 >
-                  {PENALTY_PRESETS.map((p) => (
+                  {penaltyPresets.map((p) => (
                     <option key={p.value} value={p.value}>
                       {p.label}
                     </option>
@@ -1162,14 +1260,14 @@ export function QuizConfigView({
 
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                Origen y mezcla
+                {tr("Origen y mezcla", "Source mix")}
               </span>
               <div className="flex flex-wrap gap-1.5 rounded-xl bg-[var(--surface2)] p-1">
                 {(
                   [
-                    { id: "mixed", label: "Mezcla" },
-                    { id: "official", label: "Solo oficiales" },
-                    { id: "variant", label: "Solo variantes" },
+                    { id: "mixed", label: tr("Mezcla", "Mixed") },
+                    { id: "official", label: tr("Solo oficiales", "Official only") },
+                    { id: "variant", label: tr("Solo variantes", "Variants only") },
                   ] as const
                 ).map((o) => {
                   const disabled =
@@ -1196,7 +1294,7 @@ export function QuizConfigView({
                 <div className="mt-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface2)] px-3 py-2.5">
                   <div className="flex items-center justify-between text-xs tabular-nums">
                     <span className="text-[var(--text-muted)]">
-                      Oficiales en la mezcla
+                      {tr("Oficiales en la mezcla", "Official questions in mix")}
                     </span>
                     <strong className="font-mono text-[var(--text)]">
                       {exPct}%
@@ -1213,10 +1311,10 @@ export function QuizConfigView({
                   />
                   <div className="mt-1 flex justify-between text-[11px] font-medium tabular-nums">
                     <span className="text-[var(--accent-cyan)]">
-                      {exOffCount} oficiales
+                      {exOffCount} {tr("oficiales", "official")}
                     </span>
                     <span className="text-[var(--accent-violet)]">
-                      {exCount - exOffCount} variantes
+                      {exCount - exOffCount} {tr("variantes", "variants")}
                     </span>
                   </div>
                 </div>
@@ -1225,14 +1323,14 @@ export function QuizConfigView({
 
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                Tipos de pregunta
+                {tr("Tipos de pregunta", "Question types")}
               </span>
               <div className="flex flex-wrap gap-2">
                 {(
                   [
-                    { id: "single", label: "Opción única" },
-                    { id: "tf", label: "Verdadero / Falso" },
-                    { id: "multi", label: "Selección múltiple" },
+                    { id: "single", label: tr("Opción única", "Single choice") },
+                    { id: "tf", label: tr("Verdadero / Falso", "True / False") },
+                    { id: "multi", label: tr("Selección múltiple", "Multiple choice") },
                   ] as const
                 ).map((t) => {
                   const checked = exTypes.includes(t.id);
@@ -1280,22 +1378,26 @@ export function QuizConfigView({
                   exPenalty,
                   subject.defaultOptsCount || 4,
                   exCrit,
-                  exFloor
+                  exFloor,
+                  lang
                 ).map((line, i) => (
                   <p key={i}>{line}</p>
                 ))}
               </div>
               <p className="mt-2 border-t border-[var(--border-subtle)] pt-1.5 text-[11px] tabular-nums">
-                Disponibles: {exPools.officialPool.length} of. ·{" "}
-                {exPools.variantPool.length} var./extra ·{" "}
-                {exPools.unseenStatic.length} inéditas
+                {tr("Disponibles:", "Available:")} {exPools.officialPool.length}{" "}
+                {tr("of.", "off.")} · {exPools.variantPool.length} {tr("var./extra", "var./extra")} ·{" "}
+                {exPools.unseenStatic.length} {tr("inéditas", "unseen")}
                 {exPools.hasInfiniteVariants
                   ? ` · ${exPools.procFams.length} gen. ∞`
                   : ""}
               </p>
               {exAvailTotal === 0 && !hasNoBankQuestions && (
                 <p className="mt-1.5 text-[11px] font-semibold text-[var(--accent-amber)]">
-                  No hay preguntas con este filtro. Prueba a marcar todos los tipos de pregunta o cambiar el alcance.
+                  {tr(
+                    "No hay preguntas con este filtro. Prueba a marcar todos los tipos de pregunta o cambiar el alcance.",
+                    "No questions match this filter. Try enabling all question types or changing the scope."
+                  )}
                 </p>
               )}
             </div>
@@ -1307,7 +1409,7 @@ export function QuizConfigView({
             className="mt-5 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--primary-hover)]"
           >
             <Play className="h-4 w-4 fill-current" />
-            <span>Empezar Examen Real</span>
+            <span>{tr("Empezar Examen Real", "Start Real Exam")}</span>
           </button>
         </section>
             )}
@@ -1320,20 +1422,23 @@ export function QuizConfigView({
               <div>
                 <div className="flex items-center gap-2">
                   <BookOpen className="h-5 w-5 text-[var(--accent-cyan)]" />
-                  <h2 className="text-lg font-bold">Modo Estudio</h2>
+                  <h2 className="text-lg font-bold">{tr("Modo Estudio", "Study Mode")}</h2>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                  Feedback inmediato, anclaje teórico, dominadas y variantes procedurales infinitas.
+                  {tr(
+                    "Feedback inmediato, anclaje teórico, dominadas y variantes procedurales infinitas.",
+                    "Instant feedback, source references, mastered tracking, and infinite procedural variants."
+                  )}
                 </p>
               </div>
               <span className="font-mono text-xs font-semibold text-[var(--accent-cyan)] tabular-nums whitespace-nowrap">
-                {stLen === 0 ? "∞" : `${stLen} preg.`} · {formatPenalty(stPenalty)}
+                {stLen === 0 ? "∞" : `${stLen} ${tr("preg.", "q.")}`} · {formatPenalty(stPenalty, lang)}
               </span>
             </div>
 
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                Alcance
+                {tr("Alcance", "Scope")}
               </span>
               <ScopeSelector
                 scope={stScope}
@@ -1349,23 +1454,23 @@ export function QuizConfigView({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                  Longitud de sesión
+                  {tr("Longitud de sesión", "Session length")}
                 </label>
                 <select
                   value={stLen}
                   onChange={(e) => setStLen(Number(e.target.value))}
                   className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm text-[var(--text)] outline-none focus:border-[var(--primary)]"
                 >
-                  <option value={8}>8 preguntas</option>
-                  <option value={10}>10 preguntas</option>
-                  <option value={15}>15 preguntas</option>
-                  <option value={20}>20 preguntas</option>
-                  <option value={0}>Continuo (∞)</option>
+                  <option value={8}>{tr("8 preguntas", "8 questions")}</option>
+                  <option value={10}>{tr("10 preguntas", "10 questions")}</option>
+                  <option value={15}>{tr("15 preguntas", "15 questions")}</option>
+                  <option value={20}>{tr("20 preguntas", "20 questions")}</option>
+                  <option value={0}>{tr("Continuo (∞)", "Continuous (∞)")}</option>
                 </select>
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                  Penalización
+                  {tr("Penalización", "Penalty")}
                 </label>
                 <div className="flex gap-1.5">
                   <select
@@ -1373,7 +1478,7 @@ export function QuizConfigView({
                     onChange={(e) => setStPenPreset(e.target.value)}
                     className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs text-[var(--text)] outline-none focus:border-[var(--primary)] sm:text-sm"
                   >
-                    {PENALTY_PRESETS.map((p) => (
+                    {penaltyPresets.map((p) => (
                       <option key={p.value} value={p.value}>
                         {p.label}
                       </option>
@@ -1397,14 +1502,14 @@ export function QuizConfigView({
 
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                Origen y mezcla
+                {tr("Origen y mezcla", "Source mix")}
               </span>
               <div className="flex flex-wrap gap-1.5 rounded-xl bg-[var(--surface2)] p-1">
                 {(
                   [
-                    { id: "mixed", label: "Mezcla" },
-                    { id: "official", label: "Solo oficiales" },
-                    { id: "variant", label: "Solo variantes" },
+                    { id: "mixed", label: tr("Mezcla", "Mixed") },
+                    { id: "official", label: tr("Solo oficiales", "Official only") },
+                    { id: "variant", label: tr("Solo variantes", "Variants only") },
                   ] as const
                 ).map((o) => {
                   const disabled =
@@ -1431,7 +1536,7 @@ export function QuizConfigView({
                 <div className="mt-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface2)] px-3 py-2.5">
                   <div className="flex items-center justify-between text-xs tabular-nums">
                     <span className="text-[var(--text-muted)]">
-                      Oficiales en la mezcla
+                      {tr("Oficiales en la mezcla", "Official questions in mix")}
                     </span>
                     <strong className="font-mono text-[var(--text)]">
                       {stPct}%
@@ -1448,10 +1553,10 @@ export function QuizConfigView({
                   />
                   <div className="mt-1 flex justify-between text-[11px] font-medium tabular-nums">
                     <span className="text-[var(--accent-cyan)]">
-                      {stOffCount} oficiales
+                      {stOffCount} {tr("oficiales", "official")}
                     </span>
                     <span className="text-[var(--accent-violet)]">
-                      {stTargetCount - stOffCount} variantes
+                      {stTargetCount - stOffCount} {tr("variantes", "variants")}
                     </span>
                   </div>
                 </div>
@@ -1460,14 +1565,14 @@ export function QuizConfigView({
 
             <div>
               <span className="mb-1.5 block text-xs font-semibold text-[var(--text-muted)]">
-                Tipos de pregunta
+                {tr("Tipos de pregunta", "Question types")}
               </span>
               <div className="flex flex-wrap gap-2">
                 {(
                   [
-                    { id: "single", label: "Opción única" },
-                    { id: "tf", label: "Verdadero / Falso" },
-                    { id: "multi", label: "Selección múltiple" },
+                    { id: "single", label: tr("Opción única", "Single choice") },
+                    { id: "tf", label: tr("Verdadero / Falso", "True / False") },
+                    { id: "multi", label: tr("Selección múltiple", "Multiple choice") },
                   ] as const
                 ).map((t) => {
                   const checked = stTypes.includes(t.id);
@@ -1514,7 +1619,12 @@ export function QuizConfigView({
                 checked={stIncludeMastered}
                 onChange={(e) => setStIncludeMastered(e.target.checked)}
               />
-              <span>Incluir preguntas marcadas como dominadas</span>
+              <span>
+                {tr(
+                  "Incluir preguntas marcadas como dominadas",
+                  "Include questions marked as mastered"
+                )}
+              </span>
             </label>
 
             <div className="rounded-xl bg-[var(--surface2)] px-3 py-2.5 text-xs leading-relaxed text-[var(--text-muted)]">
@@ -1524,22 +1634,26 @@ export function QuizConfigView({
                   stPenalty,
                   subject.defaultOptsCount || 4,
                   stCrit,
-                  stFloor
+                  stFloor,
+                  lang
                 ).map((line, i) => (
                   <p key={i}>{line}</p>
                 ))}
               </div>
               <p className="mt-2 border-t border-[var(--border-subtle)] pt-1.5 text-[11px] tabular-nums">
-                Disponibles: {stPools.officialPool.length} of. ·{" "}
-                {stPools.variantPool.length} var./extra ·{" "}
-                {stPools.unseenStatic.length} inéditas
+                {tr("Disponibles:", "Available:")} {stPools.officialPool.length}{" "}
+                {tr("of.", "off.")} · {stPools.variantPool.length} {tr("var./extra", "var./extra")} ·{" "}
+                {stPools.unseenStatic.length} {tr("inéditas", "unseen")}
                 {stPools.hasInfiniteVariants
                   ? ` · ${stPools.procFams.length} gen. ∞`
                   : ""}
               </p>
               {stAvailTotal === 0 && !hasNoBankQuestions && (
                 <p className="mt-1.5 text-[11px] font-semibold text-[var(--accent-amber)]">
-                  No hay preguntas con este filtro. Marca todos los tipos, amplía el alcance o incluye las dominadas.
+                  {tr(
+                    "No hay preguntas con este filtro. Marca todos los tipos, amplía el alcance o incluye las dominadas.",
+                    "No questions match this filter. Enable all types, widen the scope, or include mastered questions."
+                  )}
                 </p>
               )}
             </div>
@@ -1551,7 +1665,7 @@ export function QuizConfigView({
             className="mt-5 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-bold text-white transition-colors hover:bg-[var(--primary-hover)]"
           >
             <Play className="h-4 w-4 fill-current" />
-            <span>Empezar Modo Estudio</span>
+            <span>{tr("Empezar Modo Estudio", "Start Study Mode")}</span>
           </button>
         </section>
         )}
@@ -1564,7 +1678,9 @@ export function QuizConfigView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-[var(--text-muted)]" />
-            <h2 className="font-display text-base font-bold">Historial de exámenes</h2>
+            <h2 className="font-display text-base font-bold">
+              {tr("Historial de exámenes", "Exam history")}
+            </h2>
           </div>
           {examHistory.length > 0 && (
             <button
@@ -1573,26 +1689,29 @@ export function QuizConfigView({
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-3 text-xs font-semibold text-[var(--accent-bad)] transition-colors hover:border-[var(--accent-bad)] whitespace-nowrap"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Borrar historial</span>
+              <span>{tr("Borrar historial", "Clear history")}</span>
             </button>
           )}
         </div>
 
         {examHistory.length === 0 ? (
           <p className="mt-3 text-sm text-[var(--text-muted)]">
-            Aún no has completado ningún examen en {subject.name}.
+            {tr(
+              `Aún no has completado ningún examen en ${subject.name}.`,
+              `You haven't completed any exams in ${subject.name} yet.`
+            )}
           </p>
         ) : (
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[520px] border-collapse text-left text-xs sm:text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] text-[var(--text-muted)]">
-                  <th className="py-2 pr-3 font-semibold">Fecha</th>
-                  <th className="py-2 px-3 font-semibold">Nota</th>
-                  <th className="py-2 px-3 font-semibold">A / P / F / B</th>
-                  <th className="py-2 px-3 font-semibold">Tiempo</th>
-                  <th className="py-2 px-3 font-semibold">Variedad</th>
-                  <th className="py-2 pl-3 font-semibold">Criterio múltiple</th>
+                  <th className="py-2 pr-3 font-semibold">{tr("Fecha", "Date")}</th>
+                  <th className="py-2 px-3 font-semibold">{tr("Nota", "Score")}</th>
+                  <th className="py-2 px-3 font-semibold">{tr("A / P / F / B", "C / P / W / B")}</th>
+                  <th className="py-2 px-3 font-semibold">{tr("Tiempo", "Time")}</th>
+                  <th className="py-2 px-3 font-semibold">{tr("Variedad", "Mix")}</th>
+                  <th className="py-2 pl-3 font-semibold">{tr("Criterio múltiple", "Multiple rule")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1612,7 +1731,7 @@ export function QuizConfigView({
                               : "text-[var(--accent-bad)]"
                           }
                         >
-                          {h.score10.toFixed(2).replace(".", ",")}
+                          {formatDecimal(h.score10, 2, lang)}
                         </span>{" "}
                         <span className="font-normal text-[var(--text-muted)]">
                           / 10
@@ -1629,10 +1748,10 @@ export function QuizConfigView({
                         {h.varietyLabel}
                       </td>
                       <td className="py-2.5 pl-3 text-xs text-[var(--text-muted)]">
-                        {h.multiCriterion === "all_or_nothing"
-                          ? "Todo o nada"
-                          : h.multiCriterion === "partial"
-                            ? "Parcial"
+                        {h.multiCriterion === "all_or_nothing" || h.multiCriterion === "Todo o nada"
+                          ? tr("Todo o nada", "All or nothing")
+                          : h.multiCriterion === "partial" || h.multiCriterion?.startsWith("Parcial")
+                            ? tr("Parcial", "Partial")
                             : "—"}
                       </td>
                     </tr>

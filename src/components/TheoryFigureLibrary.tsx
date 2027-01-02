@@ -10,10 +10,11 @@ import {
 } from "lucide-react";
 import { getFigureObjectUrl } from "../lib/figureStore";
 import {
-  FIGURE_KIND_LABELS,
+  getFigureKindLabel,
   type VisualFigureKind,
   type VisualFigureMeta,
 } from "../lib/visualTypes";
+import { useLanguage } from "../i18n";
 import type { Block } from "../types";
 
 export interface ReviewableFigureCrop {
@@ -49,6 +50,7 @@ function SavedFigureThumb({
   figure: VisualFigureMeta;
   onZoom: (url: string, fig: VisualFigureMeta) => void;
 }) {
+  const { tr } = useLanguage();
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,7 +66,7 @@ function SavedFigureThumb({
   if (!url) {
     return (
       <div className="flex h-28 items-center justify-center rounded-lg bg-[var(--surface)] text-[11px] text-[var(--text-muted)]">
-        Sin vista previa
+        {tr("Sin vista previa", "No preview")}
       </div>
     );
   }
@@ -74,7 +76,7 @@ function SavedFigureThumb({
       type="button"
       onClick={() => onZoom(url, figure)}
       className="group relative block h-28 w-full overflow-hidden rounded-lg bg-white p-1"
-      title="Ampliar figura"
+      title={tr("Ampliar figura", "Expand figure")}
     >
       <img
         src={url}
@@ -101,6 +103,7 @@ export function FigureCropReviewGrid({
   subtitle: string;
   onChange: (next: ReviewableFigureCrop[]) => void;
 }) {
+  const { lang, tr } = useLanguage();
   const [zoomCrop, setZoomCrop] = useState<ReviewableFigureCrop | null>(null);
 
   if (crops.length === 0) return null;
@@ -122,14 +125,14 @@ export function FigureCropReviewGrid({
             onClick={() => onChange(crops.map((c) => ({ ...c, keep: true })))}
             className="text-xs font-semibold text-[var(--primary)] hover:underline"
           >
-            Marcar todas
+            {tr("Marcar todas", "Select all")}
           </button>
           <button
             type="button"
             onClick={() => onChange(crops.map((c) => ({ ...c, keep: false })))}
             className="text-xs font-semibold text-[var(--text-muted)] hover:underline"
           >
-            Desmarcar
+            {tr("Desmarcar", "Deselect")}
           </button>
         </div>
       </div>
@@ -157,7 +160,7 @@ export function FigureCropReviewGrid({
                     )
                   }
                 />
-                <span>Pág. {crop.pageNumber}</span>
+                <span>{tr("Pág.", "p.")} {crop.pageNumber}</span>
               </label>
               <select
                 value={crop.kind}
@@ -174,7 +177,7 @@ export function FigureCropReviewGrid({
               >
                 {KIND_OPTIONS.map((k) => (
                   <option key={k} value={k}>
-                    {FIGURE_KIND_LABELS[k]}
+                    {getFigureKindLabel(k, lang)}
                   </option>
                 ))}
               </select>
@@ -205,7 +208,7 @@ export function FigureCropReviewGrid({
                   )
                 )
               }
-              placeholder="Título de la figura"
+              placeholder={tr("Título de la figura", "Figure title")}
               className="min-h-[32px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-xs font-medium"
             />
 
@@ -223,7 +226,7 @@ export function FigureCropReviewGrid({
                 }
                 className="min-h-[30px] w-full rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-[11px]"
               >
-                <option value="">Sin bloque asignado</option>
+                <option value="">{tr("Sin bloque asignado", "No block assigned")}</option>
                 {blocks.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
@@ -250,7 +253,8 @@ export function FigureCropReviewGrid({
               <div className="min-w-0">
                 <h4 className="truncate text-sm font-bold">{zoomCrop.title}</h4>
                 <p className="text-xs text-[var(--text-muted)]">
-                  {FIGURE_KIND_LABELS[zoomCrop.kind]} · Página {zoomCrop.pageNumber}
+                  {getFigureKindLabel(zoomCrop.kind, lang)} · {tr("Página", "Page")}{" "}
+                  {zoomCrop.pageNumber}
                 </p>
               </div>
               <button
@@ -292,6 +296,7 @@ export function TheoryFigureLibrary({
   ) => Promise<void>;
   onDeleteFigure: (figureId: string) => Promise<void>;
 }) {
+  const { lang, tr } = useLanguage();
   const [roleFilter, setRoleFilter] = useState<"all" | "theory" | "official">("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
@@ -311,20 +316,22 @@ export function TheoryFigureLibrary({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold">
-            Biblioteca visual ({figures.length})
+            {tr("Biblioteca visual", "Visual library")} ({figures.length})
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Recortes guardados en este dispositivo desde tus PDFs de teoría y
-            examen. La IA los empareja automáticamente con tus preguntas.
+            {tr(
+              "Recortes guardados en este dispositivo desde tus PDFs de teoría y examen. La IA los empareja automáticamente con tus preguntas.",
+              "Crops saved on this device from your theory and exam PDFs. AI automatically matches them with your questions."
+            )}
           </p>
         </div>
         {figures.length > 0 && (
           <div className="flex gap-1 rounded-xl bg-[var(--surface2)] p-1 text-xs">
             {(
               [
-                { id: "all", label: `Todas (${figures.length})` },
-                { id: "theory", label: `Teoría (${theoryCount})` },
-                { id: "official", label: `Examen (${examCount})` },
+                { id: "all", label: tr(`Todas (${figures.length})`, `All (${figures.length})`) },
+                { id: "theory", label: tr(`Teoría (${theoryCount})`, `Theory (${theoryCount})`) },
+                { id: "official", label: tr(`Examen (${examCount})`, `Exam (${examCount})`) },
               ] as const
             ).map((opt) => (
               <button
@@ -346,9 +353,10 @@ export function TheoryFigureLibrary({
 
       {filtered.length === 0 ? (
         <p className="mt-4 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface2)] p-4 text-center text-xs text-[var(--text-muted)]">
-          Todavía no hay figuras guardadas. Sube un PDF de teoría o examen con
-          gráficas, tablas o casos clínicos y detectaremos los recortes
-          automáticamente.
+          {tr(
+            "Todavía no hay figuras guardadas. Sube un PDF de teoría o examen con gráficas, tablas o casos clínicos y detectaremos los recortes automáticamente.",
+            "No figures saved yet. Upload a theory or exam PDF with charts, tables, or diagrams and we'll extract them automatically."
+          )}
         </p>
       ) : (
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -368,12 +376,12 @@ export function TheoryFigureLibrary({
                       <FileImage className="h-3 w-3 text-[var(--accent-amber)]" />
                     )}
                     <span>
-                      {fig.role === "theory" ? "Teoría" : "Examen"} · pág.{" "}
-                      {fig.pageNumber}
+                      {fig.role === "theory" ? tr("Teoría", "Theory") : tr("Examen", "Exam")} ·{" "}
+                      {tr("pág.", "p.")} {fig.pageNumber}
                     </span>
                   </span>
                   <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                    {FIGURE_KIND_LABELS[fig.kind]}
+                    {getFigureKindLabel(fig.kind, lang)}
                   </span>
                 </div>
 
@@ -400,7 +408,7 @@ export function TheoryFigureLibrary({
                       >
                         {KIND_OPTIONS.map((k) => (
                           <option key={k} value={k}>
-                            {FIGURE_KIND_LABELS[k]}
+                            {getFigureKindLabel(k, lang)}
                           </option>
                         ))}
                       </select>
@@ -409,7 +417,7 @@ export function TheoryFigureLibrary({
                         onChange={(e) => setDraftBlock(e.target.value)}
                         className="min-h-[30px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-[11px]"
                       >
-                        <option value="">Sin bloque</option>
+                        <option value="">{tr("Sin bloque", "No block")}</option>
                         {blocks.map((b) => (
                           <option key={b.id} value={b.id}>
                             {b.name}
@@ -423,7 +431,7 @@ export function TheoryFigureLibrary({
                         onClick={() => setEditingId(null)}
                         className="rounded-md border border-[var(--border)] px-2 py-1 text-[11px]"
                       >
-                        Cancelar
+                        {tr("Cancelar", "Cancel")}
                       </button>
                       <button
                         type="button"
@@ -438,7 +446,7 @@ export function TheoryFigureLibrary({
                         className="inline-flex items-center gap-1 rounded-md bg-[var(--primary)] px-2 py-1 text-[11px] font-bold text-white"
                       >
                         <Check className="h-3 w-3" />
-                        Guardar
+                        {tr("Guardar", "Save")}
                       </button>
                     </div>
                   </div>
@@ -462,7 +470,7 @@ export function TheoryFigureLibrary({
                           setDraftKind(fig.kind);
                           setDraftBlock(fig.blockId);
                         }}
-                        aria-label="Editar figura"
+                        aria-label={tr("Editar figura", "Edit figure")}
                         className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--primary)]"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
@@ -470,7 +478,7 @@ export function TheoryFigureLibrary({
                       <button
                         type="button"
                         onClick={() => void onDeleteFigure(fig.id)}
-                        aria-label="Eliminar figura"
+                        aria-label={tr("Eliminar figura", "Delete figure")}
                         className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--accent-bad)] hover:border-[var(--accent-bad)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -499,8 +507,8 @@ export function TheoryFigureLibrary({
               <div className="min-w-0">
                 <h4 className="truncate text-sm font-bold">{zoom.fig.title}</h4>
                 <p className="text-xs text-[var(--text-muted)]">
-                  {FIGURE_KIND_LABELS[zoom.fig.kind]} · {zoom.fig.sourceFileName}{" "}
-                  · pág. {zoom.fig.pageNumber}
+                  {getFigureKindLabel(zoom.fig.kind, lang)} · {zoom.fig.sourceFileName}{" "}
+                  · {tr("pág.", "p.")} {zoom.fig.pageNumber}
                 </p>
               </div>
               <button

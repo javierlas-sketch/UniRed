@@ -16,6 +16,7 @@ import {
   serializeVisualSpec,
   type VisualFigureMeta,
 } from "../lib/visualTypes";
+import { useLanguage } from "../i18n";
 import { QuestionVisual } from "./QuestionVisual";
 import type {
   Block,
@@ -55,6 +56,7 @@ export function SubjectsBankTab({
   onDeleteQuestion,
   askDialog,
 }: SubjectsBankTabProps) {
+  const { lang, tr } = useLanguage();
   const [search, setSearch] = useState("");
   const [fBlock, setFBlock] = useState("");
   const [fTopic, setFTopic] = useState("");
@@ -122,22 +124,34 @@ export function SubjectsBankTab({
 
   const handleSaveEditor = async () => {
     if (!qPrompt.trim()) {
-      setEditorErr("El enunciado es obligatorio.");
+      setEditorErr(tr("El enunciado es obligatorio.", "The question prompt is required."));
       return;
     }
+    const isEnglishTf =
+      /^true$/i.test(String(qOpts[0] || "").trim()) &&
+      /^false$/i.test(String(qOpts[1] || "").trim());
     const cleanOpts =
       qType === "tf"
-        ? ["Verdadero", "Falso"]
+        ? isEnglishTf
+          ? ["True", "False"]
+          : ["Verdadero", "Falso"]
         : qOpts.map((o) => o.trim()).filter(Boolean);
     if (cleanOpts.length < 2 || cleanOpts.length > 6) {
-      setEditorErr("Debes indicar entre 2 y 6 opciones no vacías.");
+      setEditorErr(
+        tr(
+          "Debes indicar entre 2 y 6 opciones no vacías.",
+          "Provide between 2 and 6 non-empty options."
+        )
+      );
       return;
     }
     const cleanCorrect = Array.from(
       new Set(qCorrect.filter((i) => i >= 0 && i < cleanOpts.length))
     ).sort((a, b) => a - b);
     if (cleanCorrect.length === 0) {
-      setEditorErr("Marca al menos una respuesta correcta.");
+      setEditorErr(
+        tr("Marca al menos una respuesta correcta.", "Select at least one correct answer.")
+      );
       return;
     }
 
@@ -155,7 +169,9 @@ export function SubjectsBankTab({
       visualText: qVisual.trim(),
       options: cleanOpts,
       correctIndices: qType === "multi" ? cleanCorrect : [cleanCorrect[0]],
-      explanation: qExp.trim() || "Revisar con la teoría de referencia.",
+      explanation:
+        qExp.trim() ||
+        tr("Revisar con la teoría de referencia.", "Review with the reference notes."),
       seenCount: 0,
       correctCount: 0,
       wrongCount: 0,
@@ -218,7 +234,7 @@ export function SubjectsBankTab({
           <div className="flex items-center gap-2 text-sm font-bold text-[var(--accent-amber)]">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
-              Pendientes de clasificar ({unclassified.length})
+              {tr("Pendientes de clasificar", "Unclassified")} ({unclassified.length})
             </span>
           </div>
           <div className="mt-3 space-y-2">
@@ -250,7 +266,7 @@ export function SubjectsBankTab({
                       }
                       className="min-h-[34px] rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-xs"
                     >
-                      <option value="">Bloque…</option>
+                      <option value="">{tr("Bloque…", "Block…")}</option>
                       {blocks.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.name}
@@ -271,7 +287,7 @@ export function SubjectsBankTab({
                       }}
                       className="min-h-[34px] rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-xs"
                     >
-                      <option value="unclassified">Tema…</option>
+                      <option value="unclassified">{tr("Tema…", "Topic…")}</option>
                       {topics
                         .filter((t) => !draft.blockId || t.blockId === draft.blockId)
                         .map((t) => (
@@ -292,7 +308,7 @@ export function SubjectsBankTab({
                       }
                       className="min-h-[34px] rounded-lg bg-[var(--accent-ok)] px-3 text-xs font-bold text-[#0b1120] disabled:opacity-40"
                     >
-                      Asignar
+                      {tr("Asignar", "Assign")}
                     </button>
                   </div>
                 </div>
@@ -306,7 +322,7 @@ export function SubjectsBankTab({
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold">
-            Banco de preguntas ({filtered.length})
+            {tr("Banco de preguntas", "Question bank")} ({filtered.length})
           </h2>
           <button
             type="button"
@@ -314,7 +330,7 @@ export function SubjectsBankTab({
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 text-xs font-bold text-white hover:bg-[var(--primary-hover)] whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
-            <span>Nueva pregunta</span>
+            <span>{tr("Nueva pregunta", "New question")}</span>
           </button>
         </div>
 
@@ -325,7 +341,7 @@ export function SubjectsBankTab({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar enunciado o concepto…"
+              placeholder={tr("Buscar enunciado o concepto…", "Search prompt or concept…")}
               className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] pr-3 pl-9 text-xs outline-none focus:border-[var(--primary)] sm:text-sm"
             />
           </div>
@@ -337,7 +353,7 @@ export function SubjectsBankTab({
             }}
             className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
           >
-            <option value="">Todos los bloques</option>
+            <option value="">{tr("Todos los bloques", "All blocks")}</option>
             {blocks.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -349,7 +365,7 @@ export function SubjectsBankTab({
             onChange={(e) => setFTopic(e.target.value)}
             className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
           >
-            <option value="">Todos los temas</option>
+            <option value="">{tr("Todos los temas", "All topics")}</option>
             {topics
               .filter((t) => !fBlock || t.blockId === fBlock)
               .map((t) => (
@@ -363,10 +379,10 @@ export function SubjectsBankTab({
             onChange={(e) => setFType(e.target.value)}
             className="min-h-[40px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
           >
-            <option value="">Todos los tipos</option>
-            <option value="single">Opción única</option>
-            <option value="tf">Verdadero / Falso</option>
-            <option value="multi">Selección múltiple</option>
+            <option value="">{tr("Todos los tipos", "All types")}</option>
+            <option value="single">{tr("Opción única", "Single choice")}</option>
+            <option value="tf">{tr("Verdadero / Falso", "True / False")}</option>
+            <option value="multi">{tr("Selección múltiple", "Multiple choice")}</option>
           </select>
           <div className="flex gap-2">
             <select
@@ -374,9 +390,9 @@ export function SubjectsBankTab({
               onChange={(e) => setFOrigin(e.target.value)}
               className="min-h-[40px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2 text-xs"
             >
-              <option value="">Origen</option>
-              <option value="official">Oficial</option>
-              <option value="variant">Variante</option>
+              <option value="">{tr("Origen", "Origin")}</option>
+              <option value="official">{tr("Oficial", "Official")}</option>
+              <option value="variant">{tr("Variante", "Variant")}</option>
               <option value="extra">Extra</option>
             </select>
             <select
@@ -384,12 +400,12 @@ export function SubjectsBankTab({
               onChange={(e) => setFState(e.target.value)}
               className="min-h-[40px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2 text-xs"
             >
-              <option value="">Estado</option>
-              <option value="unseen">Inéditas</option>
-              <option value="wrong">Falladas</option>
-              <option value="mastered">Dominadas</option>
-              <option value="unclassified">Sin clasificar</option>
-              <option value="visual">Con visual</option>
+              <option value="">{tr("Estado", "Status")}</option>
+              <option value="unseen">{tr("Inéditas", "Unseen")}</option>
+              <option value="wrong">{tr("Falladas", "Wrong")}</option>
+              <option value="mastered">{tr("Dominadas", "Mastered")}</option>
+              <option value="unclassified">{tr("Sin clasificar", "Unclassified")}</option>
+              <option value="visual">{tr("Con visual", "With visual")}</option>
             </select>
           </div>
         </div>
@@ -397,7 +413,7 @@ export function SubjectsBankTab({
         <div className="mt-4 divide-y divide-[var(--border-subtle)]">
           {filtered.length === 0 ? (
             <p className="py-6 text-center text-sm text-[var(--text-muted)]">
-              No hay preguntas que coincidan con los filtros.
+              {tr("No hay preguntas que coincidan con los filtros.", "No questions match these filters.")}
             </p>
           ) : (
             filtered.slice(0, visibleLimit).map((q) => {
@@ -414,7 +430,7 @@ export function SubjectsBankTab({
                         className="font-semibold"
                         style={{ color: blk?.colorHex || "var(--accent-amber)" }}
                       >
-                        {blk ? blk.name : "Sin clasificar"}
+                        {blk ? blk.name : tr("Sin clasificar", "Unclassified")}
                       </span>
                       {top && (
                         <>
@@ -425,37 +441,37 @@ export function SubjectsBankTab({
                       <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
                       <span className="text-[var(--text-muted)]">
                         {q.type === "tf"
-                          ? "V/F"
+                          ? tr("V/F", "T/F")
                           : q.type === "multi"
-                            ? "Múltiple"
-                            : "Única"}
+                            ? tr("Múltiple", "Multiple")
+                            : tr("Única", "Single")}
                       </span>
                       <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
                       <span className="text-[var(--text-muted)]">
                         {q.origin === "official"
-                          ? "Oficial"
+                          ? tr("Oficial", "Official")
                           : q.origin === "extra"
                             ? "Extra"
-                            : "Variante"}
+                            : tr("Variante", "Variant")}
                       </span>
                       {q.mastered && (
                         <span className="font-semibold text-[var(--accent-ok)]">
-                          · Dominada
+                          · {tr("Dominada", "Mastered")}
                         </span>
                       )}
                       {q.wrongCount > 0 && (
                         <span className="font-mono text-[var(--accent-bad)] tabular-nums">
-                          · Fallos ×{q.wrongCount}
+                          · {tr("Fallos", "Wrong")} ×{q.wrongCount}
                         </span>
                       )}
-                      {getVisualBadgeLabel(q.visualText) && (
+                      {getVisualBadgeLabel(q.visualText, lang) && (
                         <span className="rounded-md bg-[var(--primary)]/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--primary)]">
-                          {getVisualBadgeLabel(q.visualText)}
+                          {getVisualBadgeLabel(q.visualText, lang)}
                         </span>
                       )}
                       {!hasRichVisual(q.visualText) && q.visualText.trim() && (
                         <span className="rounded-md bg-[var(--surface2)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
-                          Texto visual
+                          {tr("Texto visual", "Visual text")}
                         </span>
                       )}
                     </div>
@@ -468,7 +484,11 @@ export function SubjectsBankTab({
                       onClick={() =>
                         void onUpdateQuestion(q.id, { mastered: !q.mastered })
                       }
-                      aria-label={q.mastered ? "Desmarcar dominada" : "Marcar dominada"}
+                      aria-label={
+                        q.mastered
+                          ? tr("Desmarcar dominada", "Unmark mastered")
+                          : tr("Marcar dominada", "Mark mastered")
+                      }
                       className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
                         q.mastered
                           ? "border-[var(--accent-ok)] bg-[var(--accent-ok)]/15 text-[var(--accent-ok)]"
@@ -480,7 +500,7 @@ export function SubjectsBankTab({
                     <button
                       type="button"
                       onClick={() => openEditor(q)}
-                      aria-label="Editar pregunta"
+                      aria-label={tr("Editar pregunta", "Edit question")}
                       className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface2)] text-[var(--text)] hover:border-[var(--primary)]"
                     >
                       <Edit3 className="h-4 w-4" />
@@ -489,16 +509,19 @@ export function SubjectsBankTab({
                       type="button"
                       onClick={async () => {
                         const res = await askDialog({
-                          title: "Eliminar pregunta",
-                          message: "¿Seguro que deseas eliminar esta pregunta del banco?",
-                          confirmLabel: "Eliminar",
+                          title: tr("Eliminar pregunta", "Delete question"),
+                          message: tr(
+                            "¿Seguro que deseas eliminar esta pregunta del banco?",
+                            "Are you sure you want to delete this question from the bank?"
+                          ),
+                          confirmLabel: tr("Eliminar", "Delete"),
                           danger: true,
                         });
                         if (res.action === "confirm") {
                           await onDeleteQuestion(q.id);
                         }
                       }}
-                      aria-label="Eliminar pregunta"
+                      aria-label={tr("Eliminar pregunta", "Delete question")}
                       className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface2)] text-[var(--accent-bad)] hover:border-[var(--accent-bad)]"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -512,14 +535,20 @@ export function SubjectsBankTab({
         {filtered.length > visibleLimit && (
           <div className="mt-4 flex flex-col items-center gap-2 border-t border-[var(--border-subtle)] pt-4">
             <p className="text-xs text-[var(--text-muted)] tabular-nums">
-              Mostrando {visibleLimit} de {filtered.length} preguntas
+              {tr(
+                `Mostrando ${visibleLimit} de ${filtered.length} preguntas`,
+                `Showing ${visibleLimit} of ${filtered.length} questions`
+              )}
             </p>
             <button
               type="button"
               onClick={() => setVisibleLimit((prev) => prev + 80)}
               className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--primary)]"
             >
-              Mostrar más ({Math.min(80, filtered.length - visibleLimit)} más)
+              {tr(
+                `Mostrar más (${Math.min(80, filtered.length - visibleLimit)} más)`,
+                `Show more (${Math.min(80, filtered.length - visibleLimit)} more)`
+              )}
             </button>
           </div>
         )}
@@ -535,7 +564,9 @@ export function SubjectsBankTab({
           <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">
-                {editingId ? "Editar pregunta" : "Nueva pregunta"}
+                {editingId
+                  ? tr("Editar pregunta", "Edit question")
+                  : tr("Nueva pregunta", "New question")}
               </h2>
               <button
                 type="button"
@@ -550,7 +581,7 @@ export function SubjectsBankTab({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Tipo
+                    {tr("Tipo", "Type")}
                   </label>
                   <select
                     value={qType}
@@ -558,7 +589,17 @@ export function SubjectsBankTab({
                       const t = e.target.value as QuestionType;
                       setQType(t);
                       if (t === "tf") {
-                        setQOpts(["Verdadero", "Falso"]);
+                        setQOpts(
+                          editingId &&
+                            /^true$/i.test(String(qOpts[0] || "").trim())
+                            ? ["True", "False"]
+                            : editingId &&
+                                /^verdadero$/i.test(String(qOpts[0] || "").trim())
+                              ? ["Verdadero", "Falso"]
+                              : lang === "en"
+                                ? ["True", "False"]
+                                : ["Verdadero", "Falso"]
+                        );
                         setQCorrect([0]);
                       } else if (qOpts.length < 3) {
                         setQOpts(["", "", "", ""]);
@@ -567,36 +608,36 @@ export function SubjectsBankTab({
                     }}
                     className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm"
                   >
-                    <option value="single">Opción única</option>
-                    <option value="tf">Verdadero / Falso</option>
-                    <option value="multi">Selección múltiple</option>
+                    <option value="single">{tr("Opción única", "Single choice")}</option>
+                    <option value="tf">{tr("Verdadero / Falso", "True / False")}</option>
+                    <option value="multi">{tr("Selección múltiple", "Multiple choice")}</option>
                   </select>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Origen
+                    {tr("Origen", "Origin")}
                   </label>
                   <select
                     value={qOrigin}
                     onChange={(e) => setQOrigin(e.target.value as QuestionOrigin)}
                     className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm"
                   >
-                    <option value="official">Oficial</option>
-                    <option value="variant">Variante</option>
+                    <option value="official">{tr("Oficial", "Official")}</option>
+                    <option value="variant">{tr("Variante", "Variant")}</option>
                     <option value="extra">Extra</option>
                   </select>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Confianza
+                    {tr("Confianza", "Confidence")}
                   </label>
                   <select
                     value={qConf}
                     onChange={(e) => setQConf(e.target.value as ConfidenceLevel)}
                     className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm"
                   >
-                    <option value="high">Alta</option>
-                    <option value="low">Dudosa</option>
+                    <option value="high">{tr("Alta", "High")}</option>
+                    <option value="low">{tr("Dudosa", "Low")}</option>
                   </select>
                 </div>
               </div>
@@ -604,7 +645,7 @@ export function SubjectsBankTab({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Bloque
+                    {tr("Bloque", "Block")}
                   </label>
                   <select
                     value={qBlock}
@@ -614,7 +655,7 @@ export function SubjectsBankTab({
                     }}
                     className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm"
                   >
-                    <option value="">Sin clasificar</option>
+                    <option value="">{tr("Sin clasificar", "Unclassified")}</option>
                     {blocks.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name}
@@ -624,14 +665,14 @@ export function SubjectsBankTab({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Tema
+                    {tr("Tema", "Topic")}
                   </label>
                   <select
                     value={qTopic}
                     onChange={(e) => setQTopic(e.target.value)}
                     className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm"
                   >
-                    <option value="unclassified">Sin tema</option>
+                    <option value="unclassified">{tr("Sin tema", "No topic")}</option>
                     {topics
                       .filter((t) => !qBlock || t.blockId === qBlock)
                       .map((t) => (
@@ -643,13 +684,13 @@ export function SubjectsBankTab({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Concepto clave
+                    {tr("Concepto clave", "Key concept")}
                   </label>
                   <input
                     type="text"
                     value={qConcept}
                     onChange={(e) => setQConcept(e.target.value)}
-                    placeholder="Ej: Regla de Shannon"
+                    placeholder={tr("Ej: Regla de Shannon", "E.g. Shannon's law")}
                     className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm"
                   />
                 </div>
@@ -657,7 +698,7 @@ export function SubjectsBankTab({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                  Enunciado
+                  {tr("Enunciado", "Prompt")}
                 </label>
                 <textarea
                   rows={3}
@@ -670,7 +711,7 @@ export function SubjectsBankTab({
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-xs font-semibold text-[var(--text-muted)]">
-                    Opciones (marca la correcta)
+                    {tr("Opciones (marca la correcta)", "Options (mark the correct one)")}
                   </span>
                   {qType !== "tf" && (
                     <div className="flex gap-1.5">
@@ -680,7 +721,7 @@ export function SubjectsBankTab({
                         onClick={() => setQOpts([...qOpts, ""])}
                         className="rounded-md border border-[var(--border)] bg-[var(--surface2)] px-2 py-1 text-xs font-semibold disabled:opacity-40"
                       >
-                        + Opción
+                        {tr("+ Opción", "+ Option")}
                       </button>
                       <button
                         type="button"
@@ -692,7 +733,7 @@ export function SubjectsBankTab({
                         }}
                         className="rounded-md border border-[var(--border)] bg-[var(--surface2)] px-2 py-1 text-xs font-semibold disabled:opacity-40"
                       >
-                        − Opción
+                        {tr("− Opción", "− Option")}
                       </button>
                     </div>
                   )}
@@ -710,7 +751,16 @@ export function SubjectsBankTab({
                           checked={qCorrect[0] === idx}
                           onChange={() => setQCorrect([idx])}
                         />
-                        <span>{idx === 0 ? "Verdadero" : "Falso"}</span>
+                        <span>
+                          {/^true$/i.test(String(qOpts[0] || "").trim()) &&
+                          /^false$/i.test(String(qOpts[1] || "").trim())
+                            ? idx === 0
+                              ? "True"
+                              : "False"
+                            : idx === 0
+                              ? "Verdadero"
+                              : "Falso"}
+                        </span>
                       </label>
                     ))}
                   </div>
@@ -755,7 +805,10 @@ export function SubjectsBankTab({
 
               <div className="space-y-2">
                 <label className="block text-xs font-semibold text-[var(--text-muted)]">
-                  Imagen de la biblioteca, gráfica o texto visual (opcional)
+                  {tr(
+                    "Imagen de la biblioteca, gráfica o texto visual (opcional)",
+                    "Library image, chart, or visual text (optional)"
+                  )}
                 </label>
                 {figures.length > 0 && (
                   <select
@@ -792,16 +845,19 @@ export function SubjectsBankTab({
                     }}
                     className="min-h-[38px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs"
                   >
-                    <option value="">Sin figura vinculada</option>
+                    <option value="">{tr("Sin figura vinculada", "No linked figure")}</option>
                     {parseVisualText(qVisual).mode === "structured" &&
                       (parseVisualText(qVisual) as { mode: "structured"; spec: { type: string } }).spec.type !== "figure" && (
                         <option value="__generated__">
-                          Gráfica / tabla generada por IA (se conserva)
+                          {tr(
+                            "Gráfica / tabla generada por IA (se conserva)",
+                            "AI-generated chart / table (kept)"
+                          )}
                         </option>
                       )}
                     {figures.map((f) => (
                       <option key={f.id} value={f.id}>
-                        [{f.role === "theory" ? "Teoría" : "Examen"} p.{f.pageNumber}]{" "}
+                        [{f.role === "theory" ? tr("Teoría", "Theory") : tr("Examen", "Exam")} p.{f.pageNumber}]{" "}
                         {f.title}
                       </option>
                     ))}
@@ -815,7 +871,10 @@ export function SubjectsBankTab({
                     rows={2}
                     value={qVisual}
                     onChange={(e) => setQVisual(e.target.value)}
-                    placeholder="Texto plano, tabla ASCII o código opcional…"
+                    placeholder={tr(
+                      "Texto plano, tabla ASCII o código opcional…",
+                      "Optional plain text, ASCII table, or code…"
+                    )}
                     className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-2.5 font-mono text-xs"
                   />
                 )}
@@ -826,7 +885,7 @@ export function SubjectsBankTab({
                       onClick={() => setQVisual("")}
                       className="text-xs font-semibold text-[var(--accent-bad)] hover:underline"
                     >
-                      Quitar apoyo visual
+                      {tr("Quitar apoyo visual", "Remove visual")}
                     </button>
                   </div>
                 )}
@@ -834,7 +893,7 @@ export function SubjectsBankTab({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                  Explicación
+                  {tr("Explicación", "Explanation")}
                 </label>
                 <textarea
                   rows={2}
@@ -857,14 +916,14 @@ export function SubjectsBankTab({
                 onClick={() => setEditorOpen(false)}
                 className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold"
               >
-                Cancelar
+                {tr("Cancelar", "Cancel")}
               </button>
               <button
                 type="button"
                 onClick={() => void handleSaveEditor()}
                 className="min-h-[42px] rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)]"
               >
-                Guardar pregunta
+                {tr("Guardar pregunta", "Save question")}
               </button>
             </div>
           </div>

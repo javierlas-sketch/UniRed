@@ -1,4 +1,5 @@
 export type ThemeMode = "dark" | "light";
+export type ContentLanguage = "es" | "en";
 export type QuestionType = "single" | "tf" | "multi";
 export type QuestionOrigin = "official" | "variant" | "extra";
 export type ConfidenceLevel = "high" | "low";

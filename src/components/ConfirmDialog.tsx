@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { useLanguage } from "../i18n";
 
 export interface DialogConfig {
   title: string;
@@ -29,6 +30,7 @@ export function ConfirmDialog({
   config: DialogConfig | null;
   onResolve: (result: DialogResult) => void;
 }) {
+  const { tr } = useLanguage();
   const [inputVal, setInputVal] = useState("");
   const [selectVal, setSelectVal] = useState("");
 
@@ -72,7 +74,7 @@ export function ConfirmDialog({
               onResolve({ action: "cancel", inputValue: "", selectValue: "" })
             }
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface2)] hover:text-[var(--text)]"
-            aria-label="Cerrar"
+            aria-label={tr("Cerrar", "Close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -136,7 +138,7 @@ export function ConfirmDialog({
             }
             className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-sm font-semibold text-[var(--text)] transition-colors hover:bg-[var(--surface3)] whitespace-nowrap"
           >
-            {config.cancelLabel || "Cancelar"}
+            {config.cancelLabel || tr("Cancelar", "Cancel")}
           </button>
 
           {config.secondaryLabel && (
@@ -168,7 +170,7 @@ export function ConfirmDialog({
               config.danger ? "bg-[var(--accent-bad)]" : "bg-[var(--primary)]"
             }`}
           >
-            {config.confirmLabel || "Confirmar"}
+            {config.confirmLabel || tr("Confirmar", "Confirm")}
           </button>
         </div>
       </div>

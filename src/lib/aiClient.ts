@@ -403,10 +403,36 @@ const clientStructureCache = new Map<
   { blocks: DetectedBlock[]; batchCount?: number; cachedAt: number }
 >();
 
+const CONTENT_LANG_PREFIX = "reduni_content_lang_";
+
+export function getSubjectContentLanguage(subjectId: string): "es" | "en" {
+  if (!subjectId) return "es";
+  try {
+    return window.localStorage.getItem(`${CONTENT_LANG_PREFIX}${subjectId}`) === "en"
+      ? "en"
+      : "es";
+  } catch {
+    return "es";
+  }
+}
+
+export function setSubjectContentLanguage(
+  subjectId: string,
+  lang: "es" | "en"
+): void {
+  if (!subjectId) return;
+  try {
+    window.localStorage.setItem(`${CONTENT_LANG_PREFIX}${subjectId}`, lang);
+  } catch {
+    // Ignorar errores de almacenamiento privado
+  }
+}
+
 function fingerprintStructureRequest(params: {
   subjectName: string;
   text?: string;
   attachments?: AiAttachmentPayload[];
+  contentLanguage?: "es" | "en";
 }): string {
   const txt = params.text || "";
   const atts = params.attachments || [];
@@ -417,6 +443,8 @@ function fingerprintStructureRequest(params: {
       hash = Math.imul(hash, 16777619);
     }
   };
+  feed(params.contentLanguage || "es");
+  feed("\0");
   feed(params.subjectName.toLowerCase());
   feed("\0");
   feed(String(txt.length));
@@ -437,6 +465,7 @@ export async function detectStructureApi(
     subjectName: string;
     text?: string;
     attachments?: AiAttachmentPayload[];
+    contentLanguage?: "es" | "en";
   },
   signal?: AbortSignal
 ): Promise<{ blocks: DetectedBlock[]; cached?: boolean; batchCount?: number }> {
@@ -519,6 +548,7 @@ export async function summarizeStyleApi(
     subjectName: string;
     text?: string;
     attachments?: AiAttachmentPayload[];
+    contentLanguage?: "es" | "en";
   },
   signal?: AbortSignal
 ): Promise<{ styleSummary: string }> {
@@ -535,6 +565,7 @@ export async function detectFiguresApi(
     role: SourceFileRole;
     pages: Array<{ pageNumber: number; mimeType: string; base64: string }>;
     treeSchema?: string;
+    contentLanguage?: "es" | "en";
   },
   signal?: AbortSignal
 ): Promise<{ figures: DetectedFigureApiItem[] }> {
@@ -563,6 +594,7 @@ export async function generateQuestionsApi(
     figureCatalog?: string;
     examFiguresCatalog?: string;
     attachments?: AiAttachmentPayload[];
+    contentLanguage?: "es" | "en";
   },
   signal?: AbortSignal
 ): Promise<{

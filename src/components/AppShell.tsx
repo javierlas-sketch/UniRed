@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type { MainTab, Subject, ThemeMode } from "../types";
 import { UniRedLogo, UniRedWordmark } from "./UniRedLogo";
+import { LanguageToggle, useLanguage } from "../i18n";
 
 interface AppShellProps {
   activeTab: MainTab;
@@ -26,22 +27,26 @@ interface AppShellProps {
 
 const NAV_ITEMS: Array<{
   id: MainTab;
-  label: string;
+  es: string;
+  en: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
     id: "quiz",
-    label: "Estudio y Examen",
+    es: "Estudio y Examen",
+    en: "Study & Exam",
     icon: ClipboardCheck,
   },
   {
     id: "subjects",
-    label: "Asignaturas",
+    es: "Asignaturas",
+    en: "Subjects",
     icon: BookOpen,
   },
   {
     id: "settings",
-    label: "Cuenta y Ajustes",
+    es: "Cuenta y Ajustes",
+    en: "Account & Settings",
     icon: Settings,
   },
 ];
@@ -58,10 +63,11 @@ export function AppShell({
   onToggleTheme,
   children,
 }: AppShellProps) {
+  const { tr } = useLanguage();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const streak = activeSubject?.streak ?? 0;
-  const activeNavLabel =
-    NAV_ITEMS.find((i) => i.id === activeTab)?.label ?? "Estudio y Examen";
+  const activeNav = NAV_ITEMS.find((i) => i.id === activeTab) ?? NAV_ITEMS[0];
+  const activeNavLabel = tr(activeNav.es, activeNav.en);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -96,7 +102,7 @@ export function AppShell({
       {/* Menú lateral izquierdo desplegable */}
       <aside
         id="unired-drawer"
-        aria-label="Menú lateral de navegación"
+        aria-label={tr("Menú lateral de navegación", "Navigation drawer")}
         aria-hidden={!drawerOpen}
         className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[82vw] flex-col border-r border-[var(--border)] bg-[var(--surface)] shadow-xl transition-transform duration-200 ease-out pt-safe pb-safe ${
           drawerOpen
@@ -108,7 +114,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setDrawerOpen(false)}
-            aria-label="Cerrar menú lateral"
+            aria-label={tr("Cerrar menú lateral", "Close navigation drawer")}
             className="flex items-center gap-2.5 rounded-xl px-1.5 py-1 transition-colors hover:bg-[var(--surface2)]"
           >
             <UniRedLogo size={26} />
@@ -118,7 +124,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setDrawerOpen(false)}
-            aria-label="Cerrar menú"
+            aria-label={tr("Cerrar menú", "Close menu")}
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-muted)] transition-colors hover:bg-[var(--surface2)] hover:text-[var(--text)]"
           >
             <X className="h-4 w-4" />
@@ -126,7 +132,10 @@ export function AppShell({
         </div>
 
         <div className="flex flex-1 flex-col overflow-y-auto px-3 py-4">
-          <nav className="flex flex-col gap-1" aria-label="Navegación principal">
+          <nav
+            className="flex flex-col gap-1"
+            aria-label={tr("Navegación principal", "Main navigation")}
+          >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -144,7 +153,7 @@ export function AppShell({
                 >
                   <span className="flex items-center gap-2.5">
                     <Icon className="h-[18px] w-[18px] shrink-0" />
-                    <span>{item.label}</span>
+                    <span>{tr(item.es, item.en)}</span>
                   </span>
                   {item.id === "subjects" && unclassifiedCount > 0 && (
                     <span className="rounded-md bg-[var(--accent-amber)]/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[var(--accent-amber)] tabular-nums">
@@ -159,7 +168,7 @@ export function AppShell({
           {subjects.length > 0 && (
             <div className="mt-6 border-t border-[var(--border-subtle)] pt-4">
               <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Asignaturas
+                {tr("Asignaturas", "Subjects")}
               </p>
               <div className="mt-2 flex flex-col gap-0.5">
                 {subjects.map((s) => {
@@ -194,16 +203,20 @@ export function AppShell({
           )}
         </div>
 
-        <div className="border-t border-[var(--border-subtle)] px-5 py-3.5 text-xs text-[var(--text-muted)]">
+        <div className="space-y-3 border-t border-[var(--border-subtle)] px-5 py-3.5 text-xs text-[var(--text-muted)]">
+          <div className="flex items-center justify-between gap-2">
+            <span>{tr("Idioma", "Language")}</span>
+            <LanguageToggle compact />
+          </div>
           <div className="flex items-center justify-between tabular-nums">
-            <span>Banco activo</span>
+            <span>{tr("Banco activo", "Active bank")}</span>
             <span className="font-mono font-semibold text-[var(--text)]">
               {questionCount}
               {activeSubject?.hasProceduralBank ? " + ∞" : ""}
             </span>
           </div>
-          <div className="mt-1.5 flex items-center justify-between tabular-nums">
-            <span>Racha actual</span>
+          <div className="flex items-center justify-between tabular-nums">
+            <span>{tr("Racha actual", "Current streak")}</span>
             <span className="inline-flex items-center gap-1 font-mono font-semibold text-[var(--accent-amber)]">
               <Flame className="h-3.5 w-3.5" />
               {streak}
@@ -221,15 +234,22 @@ export function AppShell({
               onClick={() => setDrawerOpen((prev) => !prev)}
               aria-controls="unired-drawer"
               aria-expanded={drawerOpen}
-              aria-label={drawerOpen ? "Cerrar menú de navegación" : "Abrir menú de navegación"}
-              title="Abrir menú"
+              aria-label={
+                drawerOpen
+                  ? tr("Cerrar menú de navegación", "Close navigation menu")
+                  : tr("Abrir menú de navegación", "Open navigation menu")
+              }
+              title={tr("Abrir menú", "Open menu")}
               className="relative -ml-1.5 inline-flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl px-2 py-1 transition-colors hover:bg-[var(--surface2)] focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
             >
               <UniRedLogo size={25} />
               <UniRedWordmark className="hidden text-[21px] leading-none sm:inline" />
               {unclassifiedCount > 0 && !drawerOpen && (
                 <span
-                  aria-label={`${unclassifiedCount} preguntas por revisar`}
+                  aria-label={tr(
+                    `${unclassifiedCount} preguntas por revisar`,
+                    `${unclassifiedCount} questions to review`
+                  )}
                   className="absolute top-1.5 right-1 h-2 w-2 rounded-full bg-[var(--accent-amber)]"
                 />
               )}
@@ -242,7 +262,7 @@ export function AppShell({
 
             {/* Selector rápido de asignatura en pantallas estrechas */}
             <label htmlFor="hdr-subj" className="sr-only">
-              Asignatura activa
+              {tr("Asignatura activa", "Active subject")}
             </label>
             <select
               id="hdr-subj"
@@ -277,14 +297,14 @@ export function AppShell({
           </div>
 
           {/* Contadores limpios + tema */}
-          <div className="flex shrink-0 items-center gap-3 sm:gap-4">
+          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3.5">
             <div className="hidden items-center gap-2.5 text-xs text-[var(--text-muted)] sm:flex">
               <span className="tabular-nums whitespace-nowrap">
                 <strong className="font-mono font-semibold text-[var(--text)]">
                   {questionCount}
                   {activeSubject?.hasProceduralBank ? "+∞" : ""}
                 </strong>{" "}
-                preg.
+                {tr("preg.", "q.")}
               </span>
               <span className="text-[var(--border)]" aria-hidden="true">
                 ·
@@ -297,25 +317,27 @@ export function AppShell({
               </span>
             </div>
 
+            <LanguageToggle compact className="hidden md:inline-flex" />
+
             <button
               type="button"
               onClick={onToggleTheme}
               aria-label={
                 themeMode === "dark"
-                  ? "Cambiar a modo claro"
-                  : "Cambiar a modo oscuro"
+                  ? tr("Cambiar a modo claro", "Switch to light mode")
+                  : tr("Cambiar a modo oscuro", "Switch to dark mode")
               }
               className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-xs font-semibold text-[var(--text)] transition-colors hover:border-[var(--primary)]/60 whitespace-nowrap"
             >
               {themeMode === "dark" ? (
                 <>
                   <Sun className="h-4 w-4 text-[var(--accent-amber)]" />
-                  <span className="hidden sm:inline">Claro</span>
+                  <span className="hidden sm:inline">{tr("Claro", "Light")}</span>
                 </>
               ) : (
                 <>
                   <Moon className="h-4 w-4 text-[var(--primary)]" />
-                  <span className="hidden sm:inline">Oscuro</span>
+                  <span className="hidden sm:inline">{tr("Oscuro", "Dark")}</span>
                 </>
               )}
             </button>

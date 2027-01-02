@@ -1,5 +1,6 @@
 import { RotateCcw, StarOff } from "lucide-react";
 import { computeCoverage } from "../lib/quizEngine";
+import { useLanguage } from "../i18n";
 import type { Block, Question, SourceFile, Topic } from "../types";
 
 interface SubjectsCoverageTabProps {
@@ -19,6 +20,7 @@ export function SubjectsCoverageTab({
   onResetSeen,
   onResetMastered,
 }: SubjectsCoverageTabProps) {
+  const { tr } = useLanguage();
   const cov = computeCoverage(questions, sourceFiles);
   const sortedBlocks = [...blocks].sort((a, b) => a.orderIndex - b.orderIndex);
   const seenTotal = questions.filter((q) => q.seenCount > 0 || q.mastered).length;
@@ -37,7 +39,7 @@ export function SubjectsCoverageTab({
     <div className="space-y-6">
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-bold">Progreso</h2>
+          <h2 className="text-base font-bold">{tr("Progreso", "Progress")}</h2>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -45,7 +47,7 @@ export function SubjectsCoverageTab({
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-xs font-semibold hover:border-[var(--primary)] whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reiniciar estadísticas</span>
+              <span>{tr("Reiniciar estadísticas", "Reset stats")}</span>
             </button>
             <button
               type="button"
@@ -53,38 +55,38 @@ export function SubjectsCoverageTab({
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-xs font-semibold hover:border-[var(--accent-amber)] whitespace-nowrap"
             >
               <StarOff className="h-3.5 w-3.5" />
-              <span>Desmarcar dominadas</span>
+              <span>{tr("Desmarcar dominadas", "Clear mastered")}</span>
             </button>
           </div>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="rounded-xl bg-[var(--surface2)] p-3">
-            <div className="text-[11px] text-[var(--text-muted)]">Totales</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{tr("Totales", "Total")}</div>
             <div className="font-mono text-xl font-bold tabular-nums">
               {cov.totalQuestions}
             </div>
           </div>
           <div className="rounded-xl bg-[var(--surface2)] p-3">
-            <div className="text-[11px] text-[var(--text-muted)]">Completadas</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{tr("Completadas", "Completed")}</div>
             <div className="font-mono text-xl font-bold text-[var(--accent-cyan)] tabular-nums">
               {globalSeenPct}%
             </div>
           </div>
           <div className="rounded-xl bg-[var(--surface2)] p-3">
-            <div className="text-[11px] text-[var(--text-muted)]">Acierto</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{tr("Acierto", "Accuracy")}</div>
             <div className="font-mono text-xl font-bold text-[var(--accent-ok)] tabular-nums">
               {totalAttempts > 0 ? `${accuracyPct}%` : "—"}
             </div>
           </div>
           <div className="rounded-xl bg-[var(--surface2)] p-3">
-            <div className="text-[11px] text-[var(--text-muted)]">Dominadas</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{tr("Dominadas", "Mastered")}</div>
             <div className="font-mono text-xl font-bold text-[var(--accent-teal)] tabular-nums">
               {cov.masteredCount}
             </div>
           </div>
           <div className="rounded-xl bg-[var(--surface2)] p-3">
-            <div className="text-[11px] text-[var(--text-muted)]">Con fallos</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{tr("Con fallos", "With mistakes")}</div>
             <div className="font-mono text-xl font-bold text-[var(--accent-bad)] tabular-nums">
               {cov.wrongCount}
             </div>
@@ -94,9 +96,12 @@ export function SubjectsCoverageTab({
         {questions.length > 0 && (
           <div className="mt-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface2)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold">Progreso general de la asignatura</span>
+              <span className="font-semibold">
+                {tr("Progreso general de la asignatura", "Overall subject progress")}
+              </span>
               <span className="font-mono text-[var(--text-muted)] tabular-nums">
-                {seenTotal}/{questions.length} vistas · {cov.unseenCount} pendientes
+                {seenTotal}/{questions.length} {tr("vistas", "seen")} · {cov.unseenCount}{" "}
+                {tr("pendientes", "pending")}
               </span>
             </div>
             <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface3)]">
@@ -127,7 +132,7 @@ export function SubjectsCoverageTab({
                 </h3>
                 {bTopics.length === 0 && bUnclassifiedTopicQs.length === 0 ? (
                   <p className="text-xs text-[var(--text-muted)]">
-                    Sin temas definidos.
+                    {tr("Sin temas definidos.", "No topics defined.")}
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -146,7 +151,8 @@ export function SubjectsCoverageTab({
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="font-semibold">{t.name}</span>
                             <span className="font-mono text-[var(--text-muted)] tabular-nums">
-                              {seen}/{tQs.length} vistas · {mastered} dominadas ({pct}%)
+                              {seen}/{tQs.length} {tr("vistas", "seen")} · {mastered}{" "}
+                              {tr("dominadas", "mastered")} ({pct}%)
                             </span>
                           </div>
                           <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--surface3)]">
@@ -172,10 +178,11 @@ export function SubjectsCoverageTab({
                         <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface2)] p-3">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="font-semibold text-[var(--text-muted)]">
-                              Sin tema asignado
+                              {tr("Sin tema asignado", "No topic assigned")}
                             </span>
                             <span className="font-mono text-[var(--text-muted)] tabular-nums">
-                              {seen}/{bUnclassifiedTopicQs.length} vistas · {mastered} dominadas ({pct}%)
+                              {seen}/{bUnclassifiedTopicQs.length} {tr("vistas", "seen")} · {mastered}{" "}
+                              {tr("dominadas", "mastered")} ({pct}%)
                             </span>
                           </div>
                           <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--surface3)]">
@@ -207,15 +214,16 @@ export function SubjectsCoverageTab({
             return (
               <div className="space-y-2.5">
                 <h3 className="text-sm font-bold text-[var(--accent-amber)]">
-                  Sin bloque asignado
+                  {tr("Sin bloque asignado", "No block assigned")}
                 </h3>
                 <div className="rounded-xl border border-dashed border-[var(--accent-amber)]/50 bg-[var(--surface2)] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[var(--text-muted)]">
-                      Preguntas por clasificar
+                      {tr("Preguntas por clasificar", "Questions to classify")}
                     </span>
                     <span className="font-mono text-[var(--text-muted)] tabular-nums">
-                      {seen}/{noBlockQs.length} vistas · {mastered} dominadas ({pct}%)
+                      {seen}/{noBlockQs.length} {tr("vistas", "seen")} · {mastered}{" "}
+                      {tr("dominadas", "mastered")} ({pct}%)
                     </span>
                   </div>
                   <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--surface3)]">
@@ -233,7 +241,7 @@ export function SubjectsCoverageTab({
 
       {sourceFiles.length > 0 && (
         <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-          <h2 className="text-base font-bold">Progreso por archivo</h2>
+          <h2 className="text-base font-bold">{tr("Progreso por archivo", "Progress by file")}</h2>
           <div className="mt-3 space-y-2.5">
             {sourceFiles.map((f) => {
               const pct = f.chunkCount
@@ -247,7 +255,8 @@ export function SubjectsCoverageTab({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold">{f.name}</span>
                     <span className="font-mono text-[var(--text-muted)] tabular-nums">
-                      {f.coveredChunkCount}/{f.chunkCount} fragmentos ({pct}%)
+                      {f.coveredChunkCount}/{f.chunkCount}{" "}
+                      {tr("fragmentos", "chunks")} ({pct}%)
                     </span>
                   </div>
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface3)]">

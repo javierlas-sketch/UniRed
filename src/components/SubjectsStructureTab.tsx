@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { normText } from "../lib/quizEngine";
+import { useLanguage } from "../i18n";
 import type {
   Block,
   BlockDoc,
@@ -75,6 +76,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
     questions,
     askDialog,
   } = props;
+  const { tr } = useLanguage();
 
   const [editingSubj, setEditingSubj] = useState<Subject | "new" | null>(null);
   const [formName, setFormName] = useState("");
@@ -176,14 +178,14 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
       {/* Asignaturas */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-bold">Asignaturas</h2>
+          <h2 className="text-base font-bold">{tr("Asignaturas", "Subjects")}</h2>
           <button
             type="button"
             onClick={() => openSubjectModal("new")}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 text-xs font-bold text-white hover:bg-[var(--primary-hover)] whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
-            <span>Nueva asignatura</span>
+            <span>{tr("Nueva asignatura", "New subject")}</span>
           </button>
         </div>
 
@@ -203,19 +205,19 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                   <div className="min-w-0">
                     <h3 className="truncate text-sm font-bold">{s.name}</h3>
                     <p className="mt-0.5 text-xs text-[var(--text-muted)] line-clamp-2">
-                      {s.desc || "Sin descripción"}
+                      {s.desc || tr("Sin descripción", "No description")}
                     </p>
                   </div>
                   {isAct && (
                     <span className="shrink-0 text-xs font-bold text-[var(--primary)]">
-                      Activa
+                      {tr("Activa", "Active")}
                     </span>
                   )}
                 </div>
 
                 <p className="mt-2.5 text-xs text-[var(--text-muted)] tabular-nums">
-                  {s.examCount} preg./ex. · {s.examTimeMin || "∞"} min · Aprobado{" "}
-                  {s.passScore} · Racha {s.streak}
+                  {s.examCount} {tr("preg./ex.", "q./exam")} · {s.examTimeMin || "∞"} min ·{" "}
+                  {tr("Aprobado", "Pass")} {s.passScore} · {tr("Racha", "Streak")} {s.streak}
                 </p>
 
                 <div className="mt-3 flex flex-wrap gap-1.5">
@@ -225,7 +227,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                       onClick={() => props.onActivateSubject(s.id)}
                       className="min-h-[34px] rounded-lg bg-[var(--primary)] px-3 text-xs font-semibold text-white whitespace-nowrap"
                     >
-                      Activar
+                      {tr("Activar", "Activate")}
                     </button>
                   )}
                   <button
@@ -234,7 +236,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                     className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold hover:border-[var(--primary)] whitespace-nowrap"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
-                    <span>Editar</span>
+                    <span>{tr("Editar", "Edit")}</span>
                   </button>
                   <button
                     type="button"
@@ -242,16 +244,19 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                     className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold hover:border-[var(--primary)] whitespace-nowrap"
                   >
                     <Copy className="h-3.5 w-3.5" />
-                    <span>Duplicar</span>
+                    <span>{tr("Duplicar", "Duplicate")}</span>
                   </button>
                   <button
                     type="button"
                     disabled={subjects.length <= 1}
                     onClick={async () => {
                       const res = await askDialog({
-                        title: "Eliminar asignatura",
-                        message: `¿Seguro que quieres eliminar «${s.name}» junto con todos sus bloques, temas, preguntas, archivos e historial?`,
-                        confirmLabel: "Eliminar",
+                        title: tr("Eliminar asignatura", "Delete subject"),
+                        message: tr(
+                          `¿Seguro que quieres eliminar «${s.name}» junto con todos sus bloques, temas, preguntas, archivos e historial?`,
+                          `Are you sure you want to delete “${s.name}” along with all its blocks, topics, questions, files, and history?`
+                        ),
+                        confirmLabel: tr("Eliminar", "Delete"),
                         danger: true,
                       });
                       if (res.action === "confirm") {
@@ -261,7 +266,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                     className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--accent-bad)] hover:border-[var(--accent-bad)] disabled:opacity-40 whitespace-nowrap"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>Borrar</span>
+                    <span>{tr("Borrar", "Delete")}</span>
                   </button>
                 </div>
               </div>
@@ -288,12 +293,19 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
             </span>
             <div className="min-w-0">
               <h2 className="text-base font-bold">
-                Bloques y temas
+                {tr("Bloques y temas", "Blocks & topics")}
               </h2>
               <p className="truncate text-xs text-[var(--text-muted)] tabular-nums">
-                {activeSubject.name} · {sortedBlocks.length} bloque
-                {sortedBlocks.length === 1 ? "" : "s"} · {topics.length} tema
-                {topics.length === 1 ? "" : "s"}
+                {activeSubject.name} ·{" "}
+                {tr(
+                  `${sortedBlocks.length} bloque${sortedBlocks.length === 1 ? "" : "s"}`,
+                  `${sortedBlocks.length} block${sortedBlocks.length === 1 ? "" : "s"}`
+                )}{" "}
+                ·{" "}
+                {tr(
+                  `${topics.length} tema${topics.length === 1 ? "" : "s"}`,
+                  `${topics.length} topic${topics.length === 1 ? "" : "s"}`
+                )}
               </p>
             </div>
           </button>
@@ -313,19 +325,25 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                 className="min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-xs font-semibold text-[var(--text-muted)] hover:border-[var(--primary)] hover:text-[var(--text)] whitespace-nowrap"
               >
                 {sortedBlocks.every((b) => expandedBlockIds.has(b.id))
-                  ? "Contraer todos"
-                  : "Expandir todos"}
+                  ? tr("Contraer todos", "Collapse all")
+                  : tr("Expandir todos", "Expand all")}
               </button>
             )}
             <button
               type="button"
               onClick={async () => {
                 const res = await askDialog({
-                  title: "Nuevo bloque",
-                  message: "Escribe el nombre del bloque o unidad:",
-                  inputLabel: "Nombre del bloque",
-                  inputPlaceholder: "Ej: Bloque 1 · Fundamentos",
-                  confirmLabel: "Añadir bloque",
+                  title: tr("Nuevo bloque", "New block"),
+                  message: tr(
+                    "Escribe el nombre del bloque o unidad:",
+                    "Enter the name of the block or unit:"
+                  ),
+                  inputLabel: tr("Nombre del bloque", "Block name"),
+                  inputPlaceholder: tr(
+                    "Ej: Bloque 1 · Fundamentos",
+                    "E.g. Unit 1 · Fundamentals"
+                  ),
+                  confirmLabel: tr("Añadir bloque", "Add block"),
                 });
                 if (res.action === "confirm" && res.inputValue) {
                   const cleanName = res.inputValue.trim();
@@ -335,7 +353,10 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                   );
                   if (exists) {
                     setDupWarning(
-                      `Ya existe un bloque llamado «${exists.name}». Usa un nombre distinto.`
+                      tr(
+                        `Ya existe un bloque llamado «${exists.name}». Usa un nombre distinto.`,
+                        `A block named “${exists.name}” already exists. Use a different name.`
+                      )
                     );
                     setBlocksSectionOpen(true);
                     return;
@@ -357,7 +378,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-3.5 text-xs font-bold text-white hover:bg-[var(--primary-hover)] whitespace-nowrap"
             >
               <FolderPlus className="h-4 w-4" />
-              <span>Añadir bloque</span>
+              <span>{tr("Añadir bloque", "Add block")}</span>
             </button>
           </div>
         </div>
@@ -369,7 +390,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
               type="button"
               onClick={() => setDupWarning(null)}
               className="shrink-0 p-1 hover:text-[var(--text)]"
-              aria-label="Cerrar aviso"
+              aria-label={tr("Cerrar aviso", "Dismiss warning")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -379,8 +400,15 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
         {blocksSectionOpen && (
           sortedBlocks.length === 0 ? (
             <p className="mt-4 border-t border-[var(--border-subtle)] pt-4 text-sm text-[var(--text-muted)]">
-              No hay bloques creados. Añade uno manualmente o usa la subpestaña{" "}
-              <strong>Archivos e IA</strong> para detectarlos desde tus apuntes.
+              {tr(
+                "No hay bloques creados. Añade uno manualmente o usa la subpestaña ",
+                "No blocks created yet. Add one manually or use the "
+              )}
+              <strong>{tr("Archivos e IA", "Files & AI")}</strong>
+              {tr(
+                " para detectarlos desde tus apuntes.",
+                " tab to detect them from your notes."
+              )}
             </p>
           ) : (
             <div className="mt-4 space-y-2.5 border-t border-[var(--border-subtle)] pt-4">
@@ -415,7 +443,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                           {blk.name}
                         </span>
                         <span className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">
-                          {bTopics.length} t. · {bCount} preg.
+                          {bTopics.length} t. · {bCount} {tr("preg.", "q.")}
                         </span>
                       </button>
 
@@ -423,7 +451,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         <div className="flex flex-wrap items-center gap-1.5">
                           <input
                             type="color"
-                            aria-label={`Color de ${blk.name}`}
+                            aria-label={tr(`Color de ${blk.name}`, `Color for ${blk.name}`)}
                             value={blk.colorHex}
                             onChange={(e) =>
                               void props.onUpdateBlock(blk.id, {
@@ -436,7 +464,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         type="button"
                         disabled={bi === 0}
                         onClick={() => void moveBlock(bi, -1)}
-                        aria-label="Subir bloque"
+                        aria-label={tr("Subir bloque", "Move block up")}
                         className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] disabled:opacity-40"
                       >
                         <ArrowUp className="h-3.5 w-3.5" />
@@ -445,7 +473,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         type="button"
                         disabled={bi === sortedBlocks.length - 1}
                         onClick={() => void moveBlock(bi, 1)}
-                        aria-label="Bajar bloque"
+                        aria-label={tr("Bajar bloque", "Move block down")}
                         className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] disabled:opacity-40"
                       >
                         <ArrowDown className="h-3.5 w-3.5" />
@@ -454,11 +482,14 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         type="button"
                         onClick={async () => {
                           const res = await askDialog({
-                            title: "Renombrar bloque",
-                            message: "Introduce el nuevo nombre del bloque:",
-                            inputLabel: "Nombre",
+                            title: tr("Renombrar bloque", "Rename block"),
+                            message: tr(
+                              "Introduce el nuevo nombre del bloque:",
+                              "Enter the new block name:"
+                            ),
+                            inputLabel: tr("Nombre", "Name"),
                             inputDefault: blk.name,
-                            confirmLabel: "Guardar",
+                            confirmLabel: tr("Guardar", "Save"),
                           });
                           if (res.action === "confirm" && res.inputValue) {
                             const cleanName = res.inputValue.trim();
@@ -469,7 +500,10 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                             );
                             if (exists) {
                               setDupWarning(
-                                `Ya existe otro bloque llamado «${exists.name}».`
+                                tr(
+                                  `Ya existe otro bloque llamado «${exists.name}».`,
+                                  `Another block named “${exists.name}” already exists.`
+                                )
                               );
                               return;
                             }
@@ -481,17 +515,23 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         }}
                         className="min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold whitespace-nowrap"
                       >
-                        Renombrar
+                        {tr("Renombrar", "Rename")}
                       </button>
                       <button
                         type="button"
                         onClick={async () => {
                           const res = await askDialog({
-                            title: "Nuevo tema",
-                            message: `Añadir un tema dentro de «${blk.name}»:`,
-                            inputLabel: "Nombre del tema",
-                            inputPlaceholder: "Ej: Direccionamiento IPv6",
-                            confirmLabel: "Crear tema",
+                            title: tr("Nuevo tema", "New topic"),
+                            message: tr(
+                              `Añadir un tema dentro de «${blk.name}»:`,
+                              `Add a topic inside “${blk.name}”:`
+                            ),
+                            inputLabel: tr("Nombre del tema", "Topic name"),
+                            inputPlaceholder: tr(
+                              "Ej: Direccionamiento IPv6",
+                              "E.g. IPv6 addressing"
+                            ),
+                            confirmLabel: tr("Crear tema", "Create topic"),
                           });
                           if (res.action === "confirm" && res.inputValue) {
                             const cleanName = res.inputValue.trim();
@@ -500,7 +540,10 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                             );
                             if (exists) {
                               setDupWarning(
-                                `Ya existe un tema llamado «${exists.name}» dentro de «${blk.name}».`
+                                tr(
+                                  `Ya existe un tema llamado «${exists.name}» dentro de «${blk.name}».`,
+                                  `A topic named “${exists.name}” already exists in “${blk.name}”.`
+                                )
                               );
                               return;
                             }
@@ -510,17 +553,23 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         }}
                         className="min-h-[32px] rounded-lg bg-[var(--primary)] px-2.5 text-xs font-semibold text-white whitespace-nowrap"
                       >
-                        + Tema
+                        {tr("+ Tema", "+ Topic")}
                       </button>
                       <button
                         type="button"
                         onClick={async () => {
                           const res = await askDialog({
-                            title: "Borrar bloque",
+                            title: tr("Borrar bloque", "Delete block"),
                             message: bCount
-                              ? `Hay ${bCount} pregunta(s) en este bloque. Si lo eliminas pasarán a «Sin clasificar».`
-                              : "¿Eliminar este bloque y sus temas?",
-                            confirmLabel: "Borrar bloque",
+                              ? tr(
+                                  `Hay ${bCount} pregunta(s) en este bloque. Si lo eliminas pasarán a «Sin clasificar».`,
+                                  `There are ${bCount} question(s) in this block. Deleting it moves them to “Unclassified”.`
+                                )
+                              : tr(
+                                  "¿Eliminar este bloque y sus temas?",
+                                  "Delete this block and its topics?"
+                                ),
+                            confirmLabel: tr("Borrar bloque", "Delete block"),
                             danger: true,
                           });
                           if (res.action === "confirm") {
@@ -529,7 +578,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                         }}
                         className="min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--accent-bad)] hover:border-[var(--accent-bad)] whitespace-nowrap"
                       >
-                        Borrar
+                        {tr("Borrar", "Delete")}
                       </button>
                     </div>
                       )}
@@ -539,7 +588,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                   <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] px-3.5 pb-2 pt-1">
                     {bTopics.length === 0 ? (
                       <p className="py-2 text-xs text-[var(--text-muted)]">
-                        Sin temas en este bloque.
+                        {tr("Sin temas en este bloque.", "No topics in this block.")}
                       </p>
                     ) : (
                       bTopics.map((t) => {
@@ -556,7 +605,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                 {t.name}
                               </span>
                               <span className="ml-2 text-[var(--text-muted)] tabular-nums">
-                                {tCount} preg.
+                                {tCount} {tr("preg.", "q.")}
                               </span>
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -564,11 +613,11 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                 type="button"
                                 onClick={async () => {
                                   const res = await askDialog({
-                                    title: "Renombrar tema",
-                                    message: "Nuevo nombre del tema:",
-                                    inputLabel: "Nombre",
+                                    title: tr("Renombrar tema", "Rename topic"),
+                                    message: tr("Nuevo nombre del tema:", "New topic name:"),
+                                    inputLabel: tr("Nombre", "Name"),
                                     inputDefault: t.name,
-                                    confirmLabel: "Guardar",
+                                    confirmLabel: tr("Guardar", "Save"),
                                   });
                                   if (res.action === "confirm" && res.inputValue) {
                                     const cleanName = res.inputValue.trim();
@@ -579,7 +628,10 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                     );
                                     if (exists) {
                                       setDupWarning(
-                                        `Ya existe otro tema llamado «${exists.name}» en «${blk.name}».`
+                                        tr(
+                                          `Ya existe otro tema llamado «${exists.name}» en «${blk.name}».`,
+                                          `Another topic named “${exists.name}” already exists in “${blk.name}”.`
+                                        )
                                       );
                                       return;
                                     }
@@ -589,23 +641,25 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                 }}
                                 className="min-h-[30px] rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-medium hover:border-[var(--primary)] whitespace-nowrap"
                               >
-                                Renombrar
+                                {tr("Renombrar", "Rename")}
                               </button>
                               <button
                                 type="button"
                                 disabled={sortedBlocks.length < 2}
                                 onClick={async () => {
                                   const res = await askDialog({
-                                    title: `Mover «${t.name}»`,
-                                    message:
+                                    title: tr(`Mover «${t.name}»`, `Move “${t.name}”`),
+                                    message: tr(
                                       "Sus preguntas se moverán también al bloque destino:",
-                                    selectLabel: "Bloque destino",
+                                      "Its questions will also move to the destination block:"
+                                    ),
+                                    selectLabel: tr("Bloque destino", "Destination block"),
                                     selectOptions: sortedBlocks.map((b) => ({
                                       value: b.id,
                                       label: b.name,
                                     })),
                                     selectDefault: t.blockId,
-                                    confirmLabel: "Mover",
+                                    confirmLabel: tr("Mover", "Move"),
                                   });
                                   if (
                                     res.action === "confirm" &&
@@ -621,7 +675,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                 className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-medium hover:border-[var(--primary)] disabled:opacity-40 whitespace-nowrap"
                               >
                                 <MoveRight className="h-3 w-3" />
-                                <span>Mover</span>
+                                <span>{tr("Mover", "Move")}</span>
                               </button>
                               <button
                                 type="button"
@@ -631,15 +685,17 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                     (x) => x.id !== t.id
                                   );
                                   const res = await askDialog({
-                                    title: `Fusionar «${t.name}»`,
-                                    message:
+                                    title: tr(`Fusionar «${t.name}»`, `Merge “${t.name}”`),
+                                    message: tr(
                                       "Todas sus preguntas pasarán al tema elegido y este se eliminará.",
-                                    selectLabel: "Tema destino",
+                                      "All its questions will move to the chosen topic and this one will be deleted."
+                                    ),
+                                    selectLabel: tr("Tema destino", "Destination topic"),
                                     selectOptions: others.map((o) => ({
                                       value: o.id,
                                       label: o.name,
                                     })),
-                                    confirmLabel: "Fusionar",
+                                    confirmLabel: tr("Fusionar", "Merge"),
                                   });
                                   if (
                                     res.action === "confirm" &&
@@ -654,15 +710,18 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                 className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-medium hover:border-[var(--primary)] disabled:opacity-40 whitespace-nowrap"
                               >
                                 <GitMerge className="h-3 w-3" />
-                                <span>Fusionar</span>
+                                <span>{tr("Fusionar", "Merge")}</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={async () => {
                                   const res = await askDialog({
-                                    title: "Eliminar tema",
-                                    message: `¿Eliminar «${t.name}»? Sus preguntas pasarán a «Sin clasificar» dentro de su bloque.`,
-                                    confirmLabel: "Eliminar",
+                                    title: tr("Eliminar tema", "Delete topic"),
+                                    message: tr(
+                                      `¿Eliminar «${t.name}»? Sus preguntas pasarán a «Sin clasificar» dentro de su bloque.`,
+                                      `Delete “${t.name}”? Its questions will become unclassified within this block.`
+                                    ),
+                                    confirmLabel: tr("Eliminar", "Delete"),
                                     danger: true,
                                   });
                                   if (res.action === "confirm") {
@@ -671,7 +730,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                                 }}
                                 className="min-h-[30px] rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 font-medium text-[var(--accent-bad)] hover:border-[var(--accent-bad)] whitespace-nowrap"
                               >
-                                Borrar
+                                {tr("Borrar", "Delete")}
                               </button>
                             </div>
                           </div>
@@ -698,7 +757,9 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
           <div className="w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">
-                {editingSubj === "new" ? "Nueva asignatura" : "Editar asignatura"}
+                {editingSubj === "new"
+                  ? tr("Nueva asignatura", "New subject")
+                  : tr("Editar asignatura", "Edit subject")}
               </h2>
               <button
                 type="button"
@@ -712,32 +773,32 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
             <div className="mt-4 space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                  Nombre
+                  {tr("Nombre", "Name")}
                 </label>
                 <input
                   type="text"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Ej: Sistemas Operativos"
+                  placeholder={tr("Ej: Sistemas Operativos", "E.g. Operating Systems")}
                   className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm outline-none focus:border-[var(--primary)]"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                  Descripción (opcional)
+                  {tr("Descripción (opcional)", "Description (optional)")}
                 </label>
                 <input
                   type="text"
                   value={formDesc}
                   onChange={(e) => setFormDesc(e.target.value)}
-                  placeholder="Ej: 2.º Ingeniería Informática"
+                  placeholder={tr("Ej: 2.º Ingeniería Informática", "E.g. Computer Science · Year 2")}
                   className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm outline-none focus:border-[var(--primary)]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Preguntas/ex.
+                    {tr("Preguntas/ex.", "Questions/exam")}
                   </label>
                   <input
                     type="number"
@@ -750,7 +811,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Tiempo (min)
+                    {tr("Tiempo (min)", "Time (min)")}
                   </label>
                   <input
                     type="number"
@@ -763,7 +824,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Aprobado
+                    {tr("Aprobado", "Pass mark")}
                   </label>
                   <input
                     type="number"
@@ -777,7 +838,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Penalización
+                    {tr("Penalización", "Penalty")}
                   </label>
                   <input
                     type="number"
@@ -791,7 +852,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    Opciones
+                    {tr("Opciones", "Options")}
                   </label>
                   <select
                     value={formOpts}
@@ -805,7 +866,7 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                    % Oficiales
+                    {tr("% Oficiales", "% Official")}
                   </label>
                   <input
                     type="number"
@@ -826,14 +887,14 @@ export function SubjectsStructureTab(props: SubjectsStructureTabProps) {
                 onClick={() => setEditingSubj(null)}
                 className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-sm font-semibold"
               >
-                Cancelar
+                {tr("Cancelar", "Cancel")}
               </button>
               <button
                 type="button"
                 onClick={() => void submitSubjectModal()}
                 className="min-h-[42px] rounded-xl bg-[var(--primary)] px-4 text-sm font-bold text-white hover:bg-[var(--primary-hover)]"
               >
-                Guardar
+                {tr("Guardar", "Save")}
               </button>
             </div>
           </div>

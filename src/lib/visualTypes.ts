@@ -88,6 +88,21 @@ export const FIGURE_KIND_LABELS: Record<VisualFigureKind, string> = {
   image: "Imagen",
 };
 
+export const FIGURE_KIND_LABELS_EN: Record<VisualFigureKind, string> = {
+  chart: "Chart",
+  table: "Table",
+  clinical: "Clinical case",
+  diagram: "Diagram",
+  image: "Image",
+};
+
+export function getFigureKindLabel(
+  kind: VisualFigureKind,
+  lang: "es" | "en" = "es"
+): string {
+  return lang === "en" ? FIGURE_KIND_LABELS_EN[kind] : FIGURE_KIND_LABELS[kind];
+}
+
 export function serializeVisualSpec(spec: StructuredVisualSpec): string {
   return `${VISUAL_PREFIX}${JSON.stringify(spec)}`;
 }
@@ -232,9 +247,17 @@ export function hasRichVisual(visualText?: string | null): boolean {
   return parsed.mode === "structured";
 }
 
-export function getVisualBadgeLabel(visualText?: string | null): string | null {
+export function getVisualBadgeLabel(
+  visualText?: string | null,
+  lang: "es" | "en" = "es"
+): string | null {
   const parsed = parseVisualText(visualText);
   if (parsed.mode !== "structured") return null;
+  if (lang === "en") {
+    if (parsed.spec.type === "chart") return "AI Chart";
+    if (parsed.spec.type === "table") return "AI Table";
+    return parsed.spec.role === "theory" ? "Theory figure" : "Exam figure";
+  }
   if (parsed.spec.type === "chart") return "Gráfica IA";
   if (parsed.spec.type === "table") return "Tabla IA";
   return parsed.spec.role === "theory" ? "Figura teoría" : "Figura examen";

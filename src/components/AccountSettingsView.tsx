@@ -21,6 +21,7 @@ import {
   reportClientErrorApi,
   type AdminCapacityReport,
 } from "../lib/aiClient";
+import { LanguageToggle, useLanguage } from "../i18n";
 import type { Subject, SubjectDoc, ThemeMode } from "../types";
 
 interface AccountSettingsViewProps {
@@ -47,6 +48,8 @@ export function AccountSettingsView({
   onExportJson,
   onImportJson,
 }: AccountSettingsViewProps) {
+  const { lang, tr } = useLanguage();
+  const dateLocale = lang === "en" ? "en-US" : "es-ES";
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const [examCount, setExamCount] = useState(activeSubject?.examCount ?? 10);
@@ -103,7 +106,10 @@ export function AccountSettingsView({
     if (clean.length < 5) {
       setReportFeedback({
         ok: false,
-        text: "Describe brevemente qué ha ocurrido (al menos 5 caracteres).",
+        text: tr(
+          "Describe brevemente qué ha ocurrido (al menos 5 caracteres).",
+          "Briefly describe what happened (at least 5 characters)."
+        ),
       });
       return;
     }
@@ -120,13 +126,19 @@ export function AccountSettingsView({
         setReportText("");
         setReportFeedback({
           ok: true,
-          text: "¡Gracias! Hemos guardado tu aviso para revisarlo y arreglarlo.",
+          text: tr(
+            "¡Gracias! Hemos guardado tu aviso para revisarlo y arreglarlo.",
+            "Thanks! We saved your report so we can review and fix it."
+          ),
         });
         void loadCapacity();
       } else {
         setReportFeedback({
           ok: false,
-          text: "No se pudo enviar ahora mismo. Inténtalo de nuevo en un minuto.",
+          text: tr(
+            "No se pudo enviar ahora mismo. Inténtalo de nuevo en un minuto.",
+            "Could not send right now. Please try again in a minute."
+          ),
         });
       }
     } finally {
@@ -169,7 +181,7 @@ export function AccountSettingsView({
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
-        Cuenta y Ajustes
+        {tr("Cuenta y Ajustes", "Account & Settings")}
       </h1>
 
       {/* Perfil Google */}
@@ -179,7 +191,7 @@ export function AccountSettingsView({
             {user.photoURL ? (
               <img
                 src={user.photoURL}
-                alt={user.displayName || "Avatar de Google"}
+                alt={user.displayName || tr("Avatar de Google", "Google avatar")}
                 referrerPolicy="no-referrer"
                 className="h-12 w-12 rounded-full border border-[var(--border)] object-cover"
               />
@@ -190,7 +202,7 @@ export function AccountSettingsView({
             )}
             <div>
               <h2 className="text-base font-bold">
-                {user.displayName || "Usuario de Google"}
+                {user.displayName || tr("Usuario de Google", "Google user")}
               </h2>
               <p className="text-xs text-[var(--text-muted)]">{user.email}</p>
             </div>
@@ -202,16 +214,37 @@ export function AccountSettingsView({
             className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold text-[var(--accent-bad)] transition-colors hover:border-[var(--accent-bad)] whitespace-nowrap"
           >
             <LogOut className="h-4 w-4" />
-            <span>Cerrar sesión</span>
+            <span>{tr("Cerrar sesión", "Sign out")}</span>
           </button>
         </div>
 
-        {/* Tema claro / oscuro */}
+        {/* Idioma de la interfaz */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
           <div>
-            <h3 className="text-sm font-semibold">Apariencia</h3>
+            <h3 className="text-sm font-semibold">
+              {tr("Idioma de la web", "Interface language")}
+            </h3>
             <p className="text-xs text-[var(--text-muted)]">
-              Sincronizada entre tus dispositivos bajo tu cuenta Google.
+              {tr(
+                "Cambia los menús, botones y mensajes de RedUni. Se guarda en este dispositivo.",
+                "Changes menus, buttons, and labels across RedUni. Saved on this device."
+              )}
+            </p>
+          </div>
+          <LanguageToggle />
+        </div>
+
+        {/* Tema claro / oscuro */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
+          <div>
+            <h3 className="text-sm font-semibold">
+              {tr("Apariencia", "Appearance")}
+            </h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              {tr(
+                "Sincronizada entre tus dispositivos bajo tu cuenta Google.",
+                "Synced across your devices under your Google account."
+              )}
             </p>
           </div>
           <button
@@ -222,12 +255,12 @@ export function AccountSettingsView({
             {themeMode === "dark" ? (
               <>
                 <Sun className="h-4 w-4 text-[var(--accent-amber)]" />
-                <span>Cambiar a claro</span>
+                <span>{tr("Cambiar a claro", "Switch to light")}</span>
               </>
             ) : (
               <>
                 <Moon className="h-4 w-4 text-[var(--primary)]" />
-                <span>Cambiar a oscuro</span>
+                <span>{tr("Cambiar a oscuro", "Switch to dark")}</span>
               </>
             )}
           </button>
@@ -241,16 +274,19 @@ export function AccountSettingsView({
           className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5"
         >
           <h2 className="text-base font-bold">
-            Reglas por defecto · {activeSubject.name}
+            {tr("Reglas por defecto", "Default rules")} · {activeSubject.name}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Estos valores se cargan automáticamente al abrir Estudio y Examen.
+            {tr(
+              "Estos valores se cargan automáticamente al abrir Estudio y Examen.",
+              "These values load automatically when you open Study & Exam."
+            )}
           </p>
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <div>
               <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                Preguntas examen
+                {tr("Preguntas examen", "Exam questions")}
               </label>
               <input
                 type="number"
@@ -263,7 +299,7 @@ export function AccountSettingsView({
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                Tiempo (min, 0=sin lím.)
+                {tr("Tiempo (min, 0=sin lím.)", "Time (min, 0=unlimited)")}
               </label>
               <input
                 type="number"
@@ -276,7 +312,7 @@ export function AccountSettingsView({
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                Nota de aprobado
+                {tr("Nota de aprobado", "Passing score")}
               </label>
               <input
                 type="number"
@@ -298,21 +334,21 @@ export function AccountSettingsView({
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                Opciones por defecto
+                {tr("Opciones por defecto", "Default options")}
               </label>
               <select
                 value={defaultOptsCount}
                 onChange={(e) => setDefaultOptsCount(Number(e.target.value))}
                 className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm"
               >
-                <option value={3}>3 opciones</option>
-                <option value={4}>4 opciones</option>
-                <option value={5}>5 opciones</option>
+                <option value={3}>{tr("3 opciones", "3 options")}</option>
+                <option value={4}>{tr("4 opciones", "4 options")}</option>
+                <option value={5}>{tr("5 opciones", "5 options")}</option>
               </select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-                % Oficiales (mezcla)
+                {tr("% Oficiales (mezcla)", "% Official (mix)")}
               </label>
               <input
                 type="number"
@@ -333,7 +369,11 @@ export function AccountSettingsView({
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
-              <span>{saving ? "Guardando…" : "Guardar reglas"}</span>
+              <span>
+                {saving
+                  ? tr("Guardando…", "Saving…")
+                  : tr("Guardar reglas", "Save rules")}
+              </span>
             </button>
           </div>
         </form>
@@ -341,9 +381,14 @@ export function AccountSettingsView({
 
       {/* Copias de seguridad JSON */}
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-        <h2 className="text-base font-bold">Copia de seguridad JSON</h2>
+        <h2 className="text-base font-bold">
+          {tr("Copia de seguridad JSON", "JSON Backup")}
+        </h2>
         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-          Exporta todas tus asignaturas, bloques, temas, preguntas, metadatos de archivos e historial. Al importar un archivo JSON podrás elegir entre fusionar o reemplazar los datos existentes. Ten en cuenta que los recortes de imágenes de PDF guardados localmente en este dispositivo no se incluyen en el archivo JSON.
+          {tr(
+            "Exporta todas tus asignaturas, bloques, temas, preguntas, metadatos de archivos e historial. Al importar un archivo JSON podrás elegir entre fusionar o reemplazar los datos existentes. Ten en cuenta que los recortes de imágenes de PDF guardados localmente en este dispositivo no se incluyen en el archivo JSON.",
+            "Export all your subjects, units, topics, questions, file metadata, and exam history. When importing a JSON file you can choose to merge or replace existing data. Note that PDF image crops saved locally on this device are not included in the JSON file."
+          )}
         </p>
 
         <div className="mt-4 flex flex-wrap gap-2">
@@ -353,7 +398,7 @@ export function AccountSettingsView({
             className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)] whitespace-nowrap"
           >
             <Download className="h-4 w-4" />
-            <span>Exportar copia (.json)</span>
+            <span>{tr("Exportar copia (.json)", "Export backup (.json)")}</span>
           </button>
 
           <button
@@ -362,7 +407,7 @@ export function AccountSettingsView({
             className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold hover:border-[var(--primary)] whitespace-nowrap"
           >
             <Upload className="h-4 w-4" />
-            <span>Importar copia (.json)</span>
+            <span>{tr("Importar copia (.json)", "Import backup (.json)")}</span>
           </button>
 
           <input
@@ -383,37 +428,53 @@ export function AccountSettingsView({
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="flex items-center gap-2">
           <MessageSquareWarning className="h-4 w-4 text-[var(--accent-amber)]" />
-          <h2 className="text-base font-bold">Informar de un problema</h2>
+          <h2 className="text-base font-bold">
+            {tr("Informar de un problema", "Report an issue")}
+          </h2>
         </div>
         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-          Si algo falla o ves un error extraño al estudiar, cuéntalo aquí brevemente para que pueda revisarlo y arreglarlo. No incluyas contraseñas ni datos personales.
+          {tr(
+            "Si algo falla o ves un error extraño al estudiar, cuéntalo aquí brevemente para que pueda revisarlo y arreglarlo. No incluyas contraseñas ni datos personales.",
+            "If something breaks or looks wrong while studying, let me know briefly so I can review and fix it. Do not include passwords or personal data."
+          )}
         </p>
 
         <form onSubmit={(e) => void handleSendReport(e)} className="mt-4 space-y-3">
           <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
             <label className="block text-xs font-semibold text-[var(--text-muted)]">
-              Apartado
+              {tr("Apartado", "Section")}
               <select
                 value={reportArea}
                 onChange={(e) => setReportArea(e.target.value)}
                 className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
               >
-                <option value="Subida de PDF / IA">Subida de PDF / IA</option>
-                <option value="Test / Modo Estudio">Test / Modo Estudio</option>
-                <option value="Asignaturas y bloques">Asignaturas y bloques</option>
-                <option value="Cuenta y copias">Cuenta y copias</option>
-                <option value="Otro">Otro</option>
+                <option value="Subida de PDF / IA">
+                  {tr("Subida de PDF / IA", "PDF upload / AI")}
+                </option>
+                <option value="Test / Modo Estudio">
+                  {tr("Test / Modo Estudio", "Quiz / Study mode")}
+                </option>
+                <option value="Asignaturas y bloques">
+                  {tr("Asignaturas y bloques", "Subjects & units")}
+                </option>
+                <option value="Cuenta y copias">
+                  {tr("Cuenta y copias", "Account & backups")}
+                </option>
+                <option value="Otro">{tr("Otro", "Other")}</option>
               </select>
             </label>
 
             <label className="block text-xs font-semibold text-[var(--text-muted)]">
-              ¿Qué ha fallado?
+              {tr("¿Qué ha fallado?", "What went wrong?")}
               <input
                 type="text"
                 maxLength={240}
                 value={reportText}
                 onChange={(e) => setReportText(e.target.value)}
-                placeholder="Ej.: al pulsar analizar este PDF de 40 páginas se quedó cargando…"
+                placeholder={tr(
+                  "Ej.: al pulsar analizar este PDF de 40 páginas se quedó cargando…",
+                  "E.g.: analyzing this 40-page PDF got stuck loading…"
+                )}
                 className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
               />
             </label>
@@ -439,7 +500,11 @@ export function AccountSettingsView({
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>{sendingReport ? "Enviando…" : "Enviar aviso"}</span>
+              <span>
+                {sendingReport
+                  ? tr("Enviando…", "Sending…")
+                  : tr("Enviar aviso", "Send report")}
+              </span>
             </button>
           </div>
         </form>
@@ -452,7 +517,10 @@ export function AccountSettingsView({
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-[var(--accent-cyan)]" />
               <h2 className="text-base font-bold">
-                Estado de capacidad, errores y plan de pago
+                {tr(
+                  "Estado de capacidad, errores y plan de pago",
+                  "Capacity, errors, and billing status"
+                )}
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -465,7 +533,11 @@ export function AccountSettingsView({
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-3 text-xs font-semibold text-[var(--text-muted)] hover:border-[var(--accent-bad)] hover:text-[var(--accent-bad)] disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>{clearingLogs ? "Limpiando…" : "Limpiar registro"}</span>
+                  <span>
+                    {clearingLogs
+                      ? tr("Limpiando…", "Clearing…")
+                      : tr("Limpiar registro", "Clear logs")}
+                  </span>
                 </button>
               )}
               <button
@@ -477,7 +549,7 @@ export function AccountSettingsView({
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${loadingCapacity ? "animate-spin" : ""}`}
                 />
-                <span>Actualizar</span>
+                <span>{tr("Actualizar", "Refresh")}</span>
               </button>
             </div>
           </div>
@@ -499,10 +571,19 @@ export function AccountSettingsView({
             <div className="space-y-1">
               <p className="font-bold">
                 {capacity.status === "upgrade"
-                  ? "Recomendable activar el pago por uso de la API"
+                  ? tr(
+                      "Recomendable activar el pago por uso de la API",
+                      "Consider enabling pay-as-you-go API billing"
+                    )
                   : capacity.status === "watch"
-                    ? "Conviene vigilar el uso en horas punta"
-                    : "El plan gratuito es suficiente por ahora"}
+                    ? tr(
+                        "Conviene vigilar el uso en horas punta",
+                        "Keep an eye on peak-hour usage"
+                      )
+                    : tr(
+                        "El plan gratuito es suficiente por ahora",
+                        "The free tier is sufficient for now"
+                      )}
               </p>
               <ul className="list-disc space-y-0.5 pl-4 text-[var(--text)]/90">
                 {capacity.reasons.map((r, i) => (
@@ -514,39 +595,47 @@ export function AccountSettingsView({
 
           <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Usuarios hoy</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {tr("Usuarios hoy", "Users today")}
+              </p>
               <p className="mt-1 font-mono text-lg font-bold tabular-nums">
                 {capacity.uniqueUsersToday}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                {capacity.uniqueUsersLastHour} última hora
+                {capacity.uniqueUsersLastHour} {tr("última hora", "last hour")}
               </p>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Peticiones IA hoy</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {tr("Peticiones IA hoy", "AI requests today")}
+              </p>
               <p className="mt-1 font-mono text-lg font-bold tabular-nums">
                 {capacity.requestsToday}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                {capacity.requestsLastHour} última hora
+                {capacity.requestsLastHour} {tr("última hora", "last hour")}
               </p>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Cuota / límites</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {tr("Cuota / límites", "Quota / limits")}
+              </p>
               <p className="mt-1 font-mono text-lg font-bold tabular-nums">
                 {capacity.geminiQuotaErrorsToday} / {capacity.rateLimitBlocksToday}
               </p>
               <p className="text-[11px] text-[var(--text-muted)]">
-                API / bloqueos hoy
+                {tr("API / bloqueos hoy", "API / blocks today")}
               </p>
             </div>
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-3">
-              <p className="text-[11px] text-[var(--text-muted)]">Errores / informes</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {tr("Errores / informes", "Errors / reports")}
+              </p>
               <p className="mt-1 font-mono text-lg font-bold tabular-nums">
                 {capacity.errorsToday} / {capacity.userReportsToday}
               </p>
               <p className="text-[11px] text-[var(--text-muted)]">
-                fallos / avisos hoy
+                {tr("fallos / avisos hoy", "errors / reports today")}
               </p>
             </div>
           </div>
@@ -554,7 +643,8 @@ export function AccountSettingsView({
           {capacity.recentErrors.length > 0 && (
             <div className="mt-4 space-y-1.5">
               <p className="text-xs font-semibold text-[var(--text-muted)]">
-                Errores e informes recientes ({capacity.recentErrors.length})
+                {tr("Errores e informes recientes", "Recent errors & reports")} (
+                {capacity.recentErrors.length})
               </p>
               <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
                 {capacity.recentErrors.map((e, idx) => (
@@ -574,10 +664,10 @@ export function AccountSettingsView({
                           }`}
                         >
                           {e.source === "user_report"
-                            ? "Usuario"
+                            ? tr("Usuario", "User")
                             : e.source === "server"
-                              ? "Servidor IA"
-                              : "App"}
+                              ? tr("Servidor IA", "AI Server")
+                              : tr("App", "App")}
                         </span>
                         {e.diagnosis && (
                           <span
@@ -590,10 +680,10 @@ export function AccountSettingsView({
                             }`}
                           >
                             {e.diagnosis.severity === "alta"
-                              ? "Prioridad alta"
+                              ? tr("Prioridad alta", "High priority")
                               : e.diagnosis.severity === "media"
-                                ? "Media"
-                                : "Baja"}
+                                ? tr("Media", "Medium")
+                                : tr("Baja", "Low")}
                           </span>
                         )}
                         <span className="font-semibold text-[var(--text)]">
@@ -604,7 +694,7 @@ export function AccountSettingsView({
                         </span>
                       </div>
                       <span className="shrink-0 font-mono text-[var(--text-muted)] tabular-nums">
-                        {new Date(e.ts).toLocaleTimeString("es-ES", {
+                        {new Date(e.ts).toLocaleTimeString(dateLocale, {
                           hour: "2-digit",
                           minute: "2-digit",
                         })}
@@ -616,18 +706,19 @@ export function AccountSettingsView({
                     {e.diagnosis && (
                       <details open={idx < 2} className="mt-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2">
                         <summary className="cursor-pointer select-none font-semibold text-[var(--accent-cyan)]">
-                          Diagnóstico ({e.diagnosis.category}) y cómo resolverlo
+                          {tr("Diagnóstico", "Diagnosis")} ({e.diagnosis.category}){" "}
+                          {tr("y cómo resolverlo", "and how to resolve it")}
                         </summary>
                         <div className="mt-1.5 space-y-1.5 text-[var(--text)]/90">
                           <p>
                             <span className="font-semibold text-[var(--text)]">
-                              Causa probable:{" "}
+                              {tr("Causa probable: ", "Likely cause: ")}
                             </span>
                             {e.diagnosis.summary}
                           </p>
                           <div>
                             <p className="font-semibold text-[var(--text)]">
-                              Pasos sugeridos:
+                              {tr("Pasos sugeridos:", "Suggested steps:")}
                             </p>
                             <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
                               {e.diagnosis.steps.map((step, sIdx) => (
@@ -647,7 +738,8 @@ export function AccountSettingsView({
           {capacity.recentAlerts.length > 0 && (
             <div className="mt-4 space-y-1.5">
               <p className="text-xs font-semibold text-[var(--text-muted)]">
-                Alertas de capacidad ({capacity.recentAlerts.length})
+                {tr("Alertas de capacidad", "Capacity alerts")} (
+                {capacity.recentAlerts.length})
               </p>
               <div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
                 {capacity.recentAlerts.map((a, idx) => (
@@ -657,7 +749,7 @@ export function AccountSettingsView({
                   >
                     <span>{a.message}</span>
                     <span className="shrink-0 font-mono text-[var(--text-muted)] tabular-nums">
-                      {new Date(a.ts).toLocaleTimeString("es-ES", {
+                      {new Date(a.ts).toLocaleTimeString(dateLocale, {
                         hour: "2-digit",
                         minute: "2-digit",
                       })}
@@ -669,14 +761,20 @@ export function AccountSettingsView({
           )}
 
           <p className="mt-3 text-[11px] text-[var(--text-muted)]">
-            Solo visible para tu cuenta de propietario. Guarda registros anónimos en memoria desde el último reinicio del servidor (
-            {new Date(capacity.startedAt).toLocaleString("es-ES", {
+            {tr(
+              "Solo visible para tu cuenta de propietario. Guarda registros anónimos en memoria desde el último reinicio del servidor (",
+              "Only visible to your owner account. Keeps anonymous in-memory logs since the last server restart ("
+            )}
+            {new Date(capacity.startedAt).toLocaleString(dateLocale, {
               day: "2-digit",
               month: "2-digit",
               hour: "2-digit",
               minute: "2-digit",
             })}
-            ), sin almacenar correos, contraseñas ni contenido de apuntes.
+            {tr(
+              "), sin almacenar correos, contraseñas ni contenido de apuntes.",
+              "), without storing emails, passwords, or note contents."
+            )}
           </p>
         </section>
       )}

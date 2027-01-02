@@ -21,9 +21,11 @@ import {
   fetchAiQuotaApi,
   generateQuestionsApi,
   getLastAiQuota,
+  getSubjectContentLanguage,
   isAbortedError,
   prepareAttachmentPayload,
   runParallelBatches,
+  setSubjectContentLanguage,
   subscribeAiQuota,
   type AiAttachmentPayload,
   type AiQuotaSnapshot,
@@ -62,10 +64,12 @@ import {
   TheoryFigureLibrary,
   type ReviewableFigureCrop,
 } from "./TheoryFigureLibrary";
+import { useLanguage, type UiLanguage } from "../i18n";
 import type {
   Block,
   BlockDoc,
   CandidateQuestion,
+  ContentLanguage,
   Question,
   QuestionDoc,
   SourceChunk,
@@ -188,18 +192,28 @@ function buildAvoidList(
   return picked.reverse().join("\n");
 }
 
-function formatQuotaReset(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return "en breve";
-  if (sec < 60) return "en menos de 1 min";
+function formatQuotaReset(sec: number, lang: UiLanguage = "es"): string {
+  if (!Number.isFinite(sec) || sec <= 0) {
+    return lang === "en" ? "shortly" : "en breve";
+  }
+  if (sec < 60) {
+    return lang === "en" ? "in less than 1 min" : "en menos de 1 min";
+  }
   const mins = Math.ceil(sec / 60);
-  if (mins < 60) return `en aprox. ${mins} min`;
+  if (mins < 60) {
+    return lang === "en" ? `in approx. ${mins} min` : `en aprox. ${mins} min`;
+  }
   const hrs = Math.floor(mins / 60);
   const remMins = mins % 60;
+  if (lang === "en") {
+    return remMins > 0 ? `in approx. ${hrs}h ${remMins}m` : `in approx. ${hrs}h`;
+  }
   return remMins > 0 ? `en aprox. ${hrs} h ${remMins} min` : `en aprox. ${hrs} h`;
 }
 
 export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   const { uid, subject, blocks, topics, questions, sourceFiles, figures } = props;
+  const { lang, tr } = useLanguage();
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const [step, setStep] = useState<FlowStep>("upload");
@@ -208,6 +222,18 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [contentLanguage, setContentLanguage] = useState<ContentLanguage>(() =>
+    getSubjectContentLanguage(subject.id)
+  );
+
+  useEffect(() => {
+    setContentLanguage(getSubjectContentLanguage(subject.id));
+  }, [subject.id]);
+
+  const handleChangeLanguage = (next: ContentLanguage) => {
+    setContentLanguage(next);
+    setSubjectContentLanguage(subject.id, next);
+  };
 
   // Flujo Teoría
   const [scanTheoryFigures, setScanTheoryFigures] = useState(false);
@@ -282,32 +308,44 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       return {
         level: "error" as const,
         key: "day-0",
-        text: `Has alcanzado tu cupo diario de ${quota.day.limit} solicitudes de IA. Se restablece ${formatQuotaReset(quota.day.resetInSec)}.`,
+        text: tr(
+          `Has alcanzado tu cupo diario de ${quota.day.limit} solicitudes de IA. Se restablece ${formatQuotaReset(quota.day.resetInSec, lang)}.`,
+          `You have reached your daily quota of ${quota.day.limit} AI requests. Resets ${formatQuotaReset(quota.day.resetInSec, lang)}.`
+        ),
       };
     }
     if (quota.hour.remaining <= 0) {
       return {
         level: "error" as const,
         key: "hour-0",
-        text: `Has alcanzado tu límite horario de ${quota.hour.limit} solicitudes de IA. Podrás continuar ${formatQuotaReset(quota.hour.resetInSec)}.`,
+        text: tr(
+          `Has alcanzado tu límite horario de ${quota.hour.limit} solicitudes de IA. Podrás continuar ${formatQuotaReset(quota.hour.resetInSec, lang)}.`,
+          `You have reached your hourly limit of ${quota.hour.limit} AI requests. You can continue ${formatQuotaReset(quota.hour.resetInSec, lang)}.`
+        ),
       };
     }
     if (quota.day.remaining <= dayWarnThreshold) {
       return {
         level: "warn" as const,
         key: `day-low`,
-        text: `Atención: te quedan ${quota.day.remaining} de ${quota.day.limit} solicitudes de IA hoy (se restablece ${formatQuotaReset(quota.day.resetInSec)}).`,
+        text: tr(
+          `Atención: te quedan ${quota.day.remaining} de ${quota.day.limit} solicitudes de IA hoy (se restablece ${formatQuotaReset(quota.day.resetInSec, lang)}).`,
+          `Heads up: you have ${quota.day.remaining} of ${quota.day.limit} AI requests left today (resets ${formatQuotaReset(quota.day.resetInSec, lang)}).`
+        ),
       };
     }
     if (quota.hour.remaining <= hourWarnThreshold) {
       return {
         level: "warn" as const,
         key: `hour-low`,
-        text: `Atención: te quedan ${quota.hour.remaining} de ${quota.hour.limit} solicitudes de IA esta hora (se restablece ${formatQuotaReset(quota.hour.resetInSec)}).`,
+        text: tr(
+          `Atención: te quedan ${quota.hour.remaining} de ${quota.hour.limit} solicitudes de IA esta hora (se restablece ${formatQuotaReset(quota.hour.resetInSec, lang)}).`,
+          `Heads up: you have ${quota.hour.remaining} of ${quota.hour.limit} AI requests left this hour (resets ${formatQuotaReset(quota.hour.resetInSec, lang)}).`
+        ),
       };
     }
     return null;
-  }, [quota]);
+  }, [quota, lang, tr]);
 
   useEffect(() => {
     if (!quotaAlert) {
@@ -361,14 +399,20 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
     if (!isPdfFile(file)) {
       setErrorMsg(
-        `Solo se admiten archivos PDF («${file.name}» no es un PDF). Si tienes una presentación o documento, expórtalo a PDF antes de subirlo.`
+        tr(
+          `Solo se admiten archivos PDF («${file.name}» no es un PDF). Si tienes una presentación o documento, expórtalo a PDF antes de subirlo.`,
+          `Only PDF files are supported ("${file.name}" is not a PDF). If you have slides or a document, export it to PDF before uploading.`
+        )
       );
       return;
     }
 
     if (file.size > MAX_UPLOAD_BYTES) {
       setErrorMsg(
-        `El PDF «${file.name}» (${formatBytes(file.size)}) supera el límite de 20 MB. Divide el documento en partes más pequeñas.`
+        tr(
+          `El PDF «${file.name}» (${formatBytes(file.size)}) supera el límite de 20 MB. Divide el documento en partes más pequeñas.`,
+          `The PDF "${file.name}" (${formatBytes(file.size)}) exceeds the 20 MB limit. Split the document into smaller parts.`
+        )
       );
       return;
     }
@@ -376,29 +420,56 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     const dupFile = findDuplicateSourceFile(file.name, file.size, sourceFiles);
     if (dupFile) {
       const roleLabel =
-        dupFile.file.role === "official" ? "Preguntas tipo test" : "Teoría";
+        dupFile.file.role === "official"
+          ? tr("Preguntas tipo test", "Multiple-choice exam")
+          : tr("Teoría", "Theory");
       const msg =
         dupFile.reason === "same_copy_and_size"
-          ? `Este PDF parece una copia idéntica de «${dupFile.file.name}» (ya guardado como ${roleLabel}, mismo tamaño). No se permiten archivos duplicados; si quieres reemplazarlo, elimínalo primero en «Archivos registrados».`
-          : `El archivo «${dupFile.file.name}» ya está subido en esta asignatura como ${roleLabel}. No se permiten archivos duplicados; si quieres subir una versión nueva, elimínalo primero en «Archivos registrados».`;
+          ? tr(
+              `Este PDF parece una copia idéntica de «${dupFile.file.name}» (ya guardado como ${roleLabel}, mismo tamaño). No se permiten archivos duplicados; si quieres reemplazarlo, elimínalo primero en «Archivos registrados».`,
+              `This PDF appears to be an identical copy of "${dupFile.file.name}" (already saved as ${roleLabel}, same size). Duplicate files are not allowed; to replace it, delete it first under "Registered files".`
+            )
+          : tr(
+              `El archivo «${dupFile.file.name}» ya está subido en esta asignatura como ${roleLabel}. No se permiten archivos duplicados; si quieres subir una versión nueva, elimínalo primero en «Archivos registrados».`,
+              `The file "${dupFile.file.name}" is already uploaded in this subject as ${roleLabel}. Duplicate files are not allowed; to upload a new version, delete it first under "Registered files".`
+            );
       setErrorMsg(msg);
-      props.onNotify("Archivo duplicado: ya está registrado en esta asignatura.", "warn");
+      props.onNotify(
+        tr(
+          "Archivo duplicado: ya está registrado en esta asignatura.",
+          "Duplicate file: already registered in this subject."
+        ),
+        "warn"
+      );
       return;
     }
 
     try {
-      setBusy("Leyendo PDF y preparando texto por páginas…");
+      setBusy(
+        tr(
+          "Leyendo PDF y preparando texto por páginas…",
+          "Reading PDF and preparing page text…"
+        )
+      );
       const [att, pdfData] = await Promise.all([
         prepareAttachmentPayload(file),
         extractPdfText(file, MAX_PDF_TEXT_PAGES, (p, total) => {
-          setBusy(`Extrayendo texto del PDF (pág. ${p}/${total})…`);
+          setBusy(
+            tr(
+              `Extrayendo texto del PDF (pág. ${p}/${total})…`,
+              `Extracting PDF text (page ${p}/${total})…`
+            )
+          );
         }).catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err || "");
           const name = err instanceof Error ? err.name : "";
           const lower = `${name} ${msg}`.toLowerCase();
           if (lower.includes("password") || lower.includes("encrypted")) {
             throw new Error(
-              `El PDF «${file.name}» está protegido con contraseña. Quítale la contraseña antes de subirlo.`
+              tr(
+                `El PDF «${file.name}» está protegido con contraseña. Quítale la contraseña antes de subirlo.`,
+                `The PDF "${file.name}" is password-protected. Remove the password before uploading.`
+              )
             );
           }
           if (
@@ -408,7 +479,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             lower.includes("format error")
           ) {
             throw new Error(
-              `El archivo «${file.name}» parece estar dañado o no es un PDF válido.`
+              tr(
+                `El archivo «${file.name}» parece estar dañado o no es un PDF válido.`,
+                `The file "${file.name}" appears corrupted or is not a valid PDF.`
+              )
             );
           }
           return {
@@ -472,7 +546,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     );
     if (dupExisting) {
       throw new Error(
-        `El archivo «${dupExisting.file.name}» ya está registrado en esta asignatura. Elimínalo primero en «Archivos registrados» si quieres sustituirlo.`
+        tr(
+          `El archivo «${dupExisting.file.name}» ya está registrado en esta asignatura. Elimínalo primero en «Archivos registrados» si quieres sustituirlo.`,
+          `The file "${dupExisting.file.name}" is already registered in this subject. Delete it first under "Registered files" if you want to replace it.`
+        )
       );
     }
     const chunks = current.text
@@ -517,7 +594,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         sourceFileName: sourceFile.name,
         role,
         pageNumber: c.pageNumber,
-        title: c.title.trim() || `Figura pág. ${c.pageNumber}`,
+        title: c.title.trim() || tr(`Figura pág. ${c.pageNumber}`, `Figure p. ${c.pageNumber}`),
         caption: c.caption.trim(),
         kind: c.kind,
         keywords: c.keywords,
@@ -545,19 +622,34 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     treeSchema: string
   ): Promise<ReviewableFigureCrop[]> => {
     const scanCount = Math.min(current.pageCount, MAX_FIGURE_SCAN_PAGES);
-    setBusy(`Escaneando páginas del PDF en busca de gráficas e imágenes (0/${scanCount})…`);
+    setBusy(
+      tr(
+        `Escaneando páginas del PDF en busca de gráficas e imágenes (0/${scanCount})…`,
+        `Scanning PDF pages for charts and images (0/${scanCount})…`
+      )
+    );
     const previews = await renderPdfPagePreviews(current.file, {
       maxPages: MAX_FIGURE_SCAN_PAGES,
       maxDimension: 1024,
       quality: 0.72,
       onProgress: (done, total) => {
-        setBusy(`Preparando páginas para detectar figuras (${done}/${total})…`);
+        setBusy(
+          tr(
+            `Preparando páginas para detectar figuras (${done}/${total})…`,
+            `Preparing pages to detect figures (${done}/${total})…`
+          )
+        );
       },
     });
     if (signal.aborted) return [];
     if (previews.length === 0) return [];
 
-    setBusy(`Detectando figuras, tablas y casos clínicos en ${previews.length} página(s)…`);
+    setBusy(
+      tr(
+        `Detectando figuras, tablas y casos clínicos en ${previews.length} página(s)…`,
+        `Detecting figures, tables, and clinical cases on ${previews.length} page(s)…`
+      )
+    );
     const res = await detectFiguresApi(
       {
         subjectName: subject.name,
@@ -568,13 +660,19 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           base64: p.base64,
         })),
         treeSchema,
+        contentLanguage,
       },
       signal
     );
     if (signal.aborted) return [];
     if (!res.figures || res.figures.length === 0) return [];
 
-    setBusy(`Recortando ${res.figures.length} figura(s) detectada(s) en alta calidad…`);
+    setBusy(
+      tr(
+        `Recortando ${res.figures.length} figura(s) detectada(s) en alta calidad…`,
+        `Cropping ${res.figures.length} detected figure(s) in high quality…`
+      )
+    );
     const cropped = await cropPdfRegions(
       current.file,
       res.figures.map((f) => ({
@@ -713,13 +811,19 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     const controller = startRequest();
 
     try {
-      setBusy("Detectando bloques y temas de teoría…");
+      setBusy(
+        tr(
+          "Detectando bloques y temas de teoría…",
+          "Detecting theory blocks and topics…"
+        )
+      );
       const useTextOnlyForStruct = !upload.scannedOrSparse && upload.text.length > 300;
       const structPromise = detectStructureApi(
         {
           subjectName: subject.name,
           text: upload.text,
           attachments: useTextOnlyForStruct ? [] : upload.attachments,
+          contentLanguage,
         },
         controller.signal
       );
@@ -736,16 +840,22 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           );
         } catch (err) {
           if (isAbortedError(err)) throw err;
-          figWarning = "No se pudieron detectar las imágenes en esta pasada, pero los bloques sí se analizaron.";
+          figWarning = tr(
+            "No se pudieron detectar las imágenes en esta pasada, pero los bloques sí se analizaron.",
+            "Images could not be detected in this pass, but blocks were analyzed."
+          );
         }
       }
 
-      setBusy("Consolidando bloques y temas…");
+      setBusy(tr("Consolidando bloques y temas…", "Consolidating blocks and topics…"));
       const res = await structPromise;
 
       if ((!res.blocks || res.blocks.length === 0) && figCrops.length === 0) {
         setErrorMsg(
-          "No se detectaron bloques ni figuras claras en este PDF. Puedes guardarlo directamente como teoría."
+          tr(
+            "No se detectaron bloques ni figuras claras en este PDF. Puedes guardarlo directamente como teoría.",
+            "No clear blocks or figures were detected in this PDF. You can save it directly as theory."
+          )
         );
         return;
       }
@@ -808,18 +918,31 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       setTheoryCrops(figCrops);
 
       const notes: string[] = [];
-      if (res.cached) notes.push("Bloques recuperados desde caché.");
+      if (res.cached) {
+        notes.push(tr("Bloques recuperados desde caché.", "Blocks restored from cache."));
+      }
       if (dupBlockCount > 0 || dupTopicCount > 0) {
         notes.push(
-          `Se detectaron elementos ya existentes (${dupBlockCount} bloque(s), ${dupTopicCount} tema(s)) y se han desmarcado para evitar duplicados.`
+          tr(
+            `Se detectaron elementos ya existentes (${dupBlockCount} bloque(s), ${dupTopicCount} tema(s)) y se han desmarcado para evitar duplicados.`,
+            `Existing items detected (${dupBlockCount} block(s), ${dupTopicCount} topic(s)) and unchecked to avoid duplicates.`
+          )
         );
       }
       if (figCrops.length > 0) {
         notes.push(
-          `${figCrops.length} figura(s) recortada(s) listas para revisar y guardar en tu biblioteca.`
+          tr(
+            `${figCrops.length} figura(s) recortada(s) listas para revisar y guardar en tu biblioteca.`,
+            `${figCrops.length} cropped figure(s) ready to review and save to your library.`
+          )
         );
       } else if (scanTheoryFigures && !figWarning) {
-        notes.push("No se detectaron gráficas ni imágenes académicas en las primeras páginas.");
+        notes.push(
+          tr(
+            "No se detectaron gráficas ni imágenes académicas en las primeras páginas.",
+            "No charts or academic images were detected on the first pages."
+          )
+        );
       }
       if (figWarning) notes.push(figWarning);
       if (notes.length > 0) setStatusMsg(notes.join(" "));
@@ -854,11 +977,17 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       lastRetryRef.current = null;
       if (crops.length === 0) {
         setStatusMsg(
-          "No se detectaron gráficas, tablas ni imágenes académicas relevantes en este PDF."
+          tr(
+            "No se detectaron gráficas, tablas ni imágenes académicas relevantes en este PDF.",
+            "No relevant charts, tables, or academic images were detected in this PDF."
+          )
         );
       } else {
         setStatusMsg(
-          `Se detectaron ${crops.length} figura(s). Desmarca las que no quieras guardar.`
+          tr(
+            `Se detectaron ${crops.length} figura(s). Desmarca las que no quieras guardar.`,
+            `${crops.length} figure(s) detected. Uncheck any you don't want to save.`
+          )
         );
       }
     } catch (err) {
@@ -878,7 +1007,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      setBusy("Guardando teoría y figuras seleccionadas…");
+      setBusy(
+        tr(
+          "Guardando teoría y figuras seleccionadas…",
+          "Saving theory and selected figures…"
+        )
+      );
       const saved = await persistSourceFileIfNeeded(upload, "theory");
       const savedMap = await persistKeptCrops(theoryCrops, saved, "theory");
       setUpload({ ...upload, savedFile: saved });
@@ -887,16 +1021,27 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       const msgParts: string[] = [];
       msgParts.push(
         saved.chunkCount > 0
-          ? `Teoría guardada (${saved.chunkCount} fragmento${
-              saved.chunkCount === 1 ? "" : "s"
-            } de texto)`
-          : `Archivo «${saved.name}» registrado`
+          ? tr(
+              `Teoría guardada (${saved.chunkCount} fragmento${
+                saved.chunkCount === 1 ? "" : "s"
+              } de texto)`,
+              `Theory saved (${saved.chunkCount} text chunk${
+                saved.chunkCount === 1 ? "" : "s"
+              })`
+            )
+          : tr(
+              `Archivo «${saved.name}» registrado`,
+              `File "${saved.name}" registered`
+            )
       );
       if (savedMap.size > 0) {
         msgParts.push(
-          `${savedMap.size} figura${savedMap.size === 1 ? "" : "s"} añadida${
-            savedMap.size === 1 ? "" : "s"
-          } a tu biblioteca visual`
+          tr(
+            `${savedMap.size} figura${savedMap.size === 1 ? "" : "s"} añadida${
+              savedMap.size === 1 ? "" : "s"
+            } a tu biblioteca visual`,
+            `${savedMap.size} figure${savedMap.size === 1 ? "" : "s"} added to your visual library`
+          )
         );
       }
       setStatusMsg(`${msgParts.join(" · ")}.`);
@@ -933,7 +1078,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       }));
 
     try {
-      setBusy("Guardando bloques, temas, teoría y figuras…");
+      setBusy(
+        tr(
+          "Guardando bloques, temas, teoría y figuras…",
+          "Saving blocks, topics, theory, and figures…"
+        )
+      );
       const [treeRes, savedFile] = await Promise.all([
         keptBlocks.length > 0
           ? props.onApplyDetectedTree(keptBlocks)
@@ -974,13 +1124,26 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       setUpload({ ...upload, savedFile });
       setDetectedTree(null);
       setStatusMsg(
-        `Guardados ${keptBlocks.length} bloque(s) (${treeRes.topics.length} temas en total), teoría «${savedFile.name}»${
-          savedMap.size > 0
-            ? ` y ${savedMap.size} figura(s) en tu biblioteca visual`
-            : ""
-        }.`
+        tr(
+          `Guardados ${keptBlocks.length} bloque(s) (${treeRes.topics.length} temas en total), teoría «${savedFile.name}»${
+            savedMap.size > 0
+              ? ` y ${savedMap.size} figura(s) en tu biblioteca visual`
+              : ""
+          }.`,
+          `Saved ${keptBlocks.length} block(s) (${treeRes.topics.length} total topics), theory "${savedFile.name}"${
+            savedMap.size > 0
+              ? `, and ${savedMap.size} figure(s) to your visual library`
+              : ""
+          }.`
+        )
       );
-      props.onNotify("Bloques, teoría y biblioteca visual guardados.", "ok");
+      props.onNotify(
+        tr(
+          "Bloques, teoría y biblioteca visual guardados.",
+          "Blocks, theory, and visual library saved."
+        ),
+        "ok"
+      );
       setStep("theory_done");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -1053,8 +1216,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       if (textBatches.length <= 1) {
         setBusy(
           allChunks.length > TRANCHE_SIZE
-            ? `Generando preguntas (tramo ${Math.min(startIdx + 1, allChunks.length)}–${nextCursor} de ${allChunks.length})…`
-            : "Generando preguntas desde tu teoría…"
+            ? tr(
+                `Generando preguntas (tramo ${Math.min(startIdx + 1, allChunks.length)}–${nextCursor} de ${allChunks.length})…`,
+                `Generating questions (batch ${Math.min(startIdx + 1, allChunks.length)}–${nextCursor} of ${allChunks.length})…`
+              )
+            : tr(
+                "Generando preguntas desde tu teoría…",
+                "Generating questions from your theory…"
+              )
         );
         const res = await generateQuestionsApi(
           {
@@ -1070,13 +1239,17 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             avoidList,
             figureCatalog,
             attachments: textBatches.length === 0 ? upload.attachments : [],
+            contentLanguage,
           },
           controller.signal
         );
         rawCombined = res.questions || [];
       } else {
         setBusy(
-          `Generando preguntas en paralelo (0/${textBatches.length} lotes)…`
+          tr(
+            `Generando preguntas en paralelo (0/${textBatches.length} lotes)…`,
+            `Generating questions in parallel (0/${textBatches.length} batches)…`
+          )
         );
         const perBatchCount = Math.max(5, Math.ceil(16 / textBatches.length));
         const batchOut = await runParallelBatches(
@@ -1097,19 +1270,28 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 chunksText: batchText,
                 avoidList,
                 figureCatalog,
+                contentLanguage,
               },
               controller.signal
             ),
           (done, total) => {
             setBusy(
-              `Generando preguntas en paralelo (${done}/${total} lotes)…`
+              tr(
+                `Generando preguntas en paralelo (${done}/${total} lotes)…`,
+                `Generating questions in parallel (${done}/${total} batches)…`
+              )
             );
           }
         );
         if (batchOut.results.length === 0) {
           throw (
             batchOut.firstError ||
-            new Error("No se pudieron completar los lotes de generación.")
+            new Error(
+              tr(
+                "No se pudieron completar los lotes de generación.",
+                "Could not complete generation batches."
+              )
+            )
           );
         }
         partialFailures = batchOut.failedCount;
@@ -1124,12 +1306,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         "variant",
         "",
         "unclassified",
-        buildFigureLookupList()
+        buildFigureLookupList(),
+        contentLanguage
       );
 
       if (candidates.length === 0) {
         setErrorMsg(
-          `No se obtuvieron preguntas válidas. ${warnings.join(" · ")}`
+          tr(
+            `No se obtuvieron preguntas válidas. ${warnings.join(" · ")}`,
+            `No valid questions were produced. ${warnings.join(" · ")}`
+          )
         );
         setCanRetry(true);
         return;
@@ -1171,16 +1357,27 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         partialFailures > 0
           ? [
               ...warnings,
-              `Se omitieron ${partialFailures} lote(s) por fallo temporal; puedes generar más después.`,
+              tr(
+                `Se omitieron ${partialFailures} lote(s) por fallo temporal; puedes generar más después.`,
+                `${partialFailures} batch(es) were skipped due to a temporary error; you can generate more later.`
+              ),
             ]
           : warnings
       );
       setStatusMsg(
         allChunks.length > TRANCHE_SIZE
-          ? `${candidates.length} pregunta(s) creadas del tramo ${startIdx + 1}–${nextCursor} de ${allChunks.length}.`
-          : `${candidates.length} pregunta(s) creadas a partir de tu teoría${
-              textBatches.length > 1 ? ` en ${textBatches.length} lotes paralelos` : ""
-            }.`
+          ? tr(
+              `${candidates.length} pregunta(s) creadas del tramo ${startIdx + 1}–${nextCursor} de ${allChunks.length}.`,
+              `${candidates.length} question(s) created from range ${startIdx + 1}–${nextCursor} of ${allChunks.length}.`
+            )
+          : tr(
+              `${candidates.length} pregunta(s) creadas a partir de tu teoría${
+                textBatches.length > 1 ? ` en ${textBatches.length} lotes paralelos` : ""
+              }.`,
+              `${candidates.length} question(s) created from your theory${
+                textBatches.length > 1 ? ` in ${textBatches.length} parallel batches` : ""
+              }.`
+            )
       );
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -1201,13 +1398,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     lastRetryRef.current = () => handleGenerateFromSavedTheory();
     const controller = startRequest();
     try {
-      setBusy("Cargando fragmentos de teoría…");
+      setBusy(tr("Cargando fragmentos de teoría…", "Loading theory chunks…"));
       const { chunksText, pickedChunks, usedByFile } =
         await loadTheoryChunksText(6);
       if (controller.signal.aborted) return;
       if (!chunksText) {
         throw new Error(
-          "Aún no hay apuntes de teoría con texto guardado. Sube un PDF de teoría primero."
+          tr(
+            "Aún no hay apuntes de teoría con texto guardado. Sube un PDF de teoría primero.",
+            "There are no saved theory notes with text yet. Upload a theory PDF first."
+          )
         );
       }
       const savedOfficialStyle = getLatestOfficialStyle();
@@ -1222,7 +1422,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       let partialFailures = 0;
 
       if (!shouldParallelize) {
-        setBusy("Generando preguntas desde tus bloques y biblioteca visual…");
+        setBusy(
+          tr(
+            "Generando preguntas desde tus bloques y biblioteca visual…",
+            "Generating questions from your blocks and visual library…"
+          )
+        );
         const res = await generateQuestionsApi(
           {
             subjectName: subject.name,
@@ -1236,6 +1441,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             chunksText,
             avoidList,
             figureCatalog,
+            contentLanguage,
           },
           controller.signal
         );
@@ -1257,7 +1463,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         batchTotal = chunkBatches.length;
         const perBatchCount = Math.max(5, Math.ceil(16 / batchTotal));
 
-        setBusy(`Generando preguntas en paralelo (0/${batchTotal} lotes)…`);
+        setBusy(
+          tr(
+            `Generando preguntas en paralelo (0/${batchTotal} lotes)…`,
+            `Generating questions in parallel (0/${batchTotal} batches)…`
+          )
+        );
         const batchOut = await runParallelBatches(
           chunkBatches,
           3,
@@ -1276,18 +1487,29 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 chunksText: batchText,
                 avoidList,
                 figureCatalog,
+                contentLanguage,
               },
               controller.signal
             ),
           (done, total) => {
-            setBusy(`Generando preguntas en paralelo (${done}/${total} lotes)…`);
+            setBusy(
+              tr(
+                `Generando preguntas en paralelo (${done}/${total} lotes)…`,
+                `Generating questions in parallel (${done}/${total} batches)…`
+              )
+            );
           }
         );
 
         if (batchOut.results.length === 0) {
           throw (
             batchOut.firstError ||
-            new Error("No se pudieron completar los lotes de generación.")
+            new Error(
+              tr(
+                "No se pudieron completar los lotes de generación.",
+                "Could not complete generation batches."
+              )
+            )
           );
         }
         partialFailures = batchOut.failedCount;
@@ -1302,12 +1524,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         "variant",
         "",
         "unclassified",
-        buildFigureLookupList()
+        buildFigureLookupList(),
+        contentLanguage
       );
 
       if (candidates.length === 0) {
         setErrorMsg(
-          `No se obtuvieron preguntas válidas. ${warnings.join(" · ")}`
+          tr(
+            `No se obtuvieron preguntas válidas. ${warnings.join(" · ")}`,
+            `No valid questions were produced. ${warnings.join(" · ")}`
+          )
         );
         setCanRetry(true);
         return;
@@ -1335,14 +1561,23 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         partialFailures > 0
           ? [
               ...warnings,
-              `Se omitieron ${partialFailures} lote(s) por fallo temporal.`,
+              tr(
+                `Se omitieron ${partialFailures} lote(s) por fallo temporal.`,
+                `${partialFailures} batch(es) were skipped due to a temporary error.`
+              ),
             ]
           : warnings
       );
       setStatusMsg(
         batchTotal > 1
-          ? `${candidates.length} pregunta(s) listas en paralelo (${batchTotal} lotes).`
-          : `${candidates.length} pregunta(s) listas desde tus bloques de teoría.`
+          ? tr(
+              `${candidates.length} pregunta(s) listas en paralelo (${batchTotal} lotes).`,
+              `${candidates.length} question(s) ready in parallel (${batchTotal} batches).`
+            )
+          : tr(
+              `${candidates.length} pregunta(s) listas desde tus bloques de teoría.`,
+              `${candidates.length} question(s) ready from your theory blocks.`
+            )
       );
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -1394,8 +1629,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           );
         } catch (err) {
           if (isAbortedError(err)) throw err;
-          figWarning =
-            "No se pudieron recortar las imágenes del examen en esta pasada; se ha continuado analizando las preguntas.";
+          figWarning = tr(
+            "No se pudieron recortar las imágenes del examen en esta pasada; se ha continuado analizando las preguntas.",
+            "Exam images could not be cropped in this pass; continued analyzing questions."
+          );
         }
         if (controller.signal.aborted) return;
         setExamCrops(detectedExamCrops);
@@ -1414,10 +1651,19 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
       setBusy(
         isContinuation
-          ? `Extrayendo siguientes preguntas del examen (llevas ${officialCandidates.length})…`
+          ? tr(
+              `Extrayendo siguientes preguntas del examen (llevas ${officialCandidates.length})…`,
+              `Extracting next exam questions (${officialCandidates.length} so far)…`
+            )
           : scanOfficialFigures
-            ? "Analizando preguntas, vinculando imágenes de examen/teoría y clasificando por bloques…"
-            : "Extrayendo preguntas tipo test y clasificando por bloques…"
+            ? tr(
+                "Analizando preguntas, vinculando imágenes de examen/teoría y clasificando por bloques…",
+                "Analyzing questions, linking exam/theory images, and classifying by block…"
+              )
+            : tr(
+                "Extrayendo preguntas tipo test y clasificando por bloques…",
+                "Extracting multiple-choice questions and classifying by block…"
+              )
       );
       const avoidList = buildAvoidList(questions, 80, 110);
       const excludePrompts = isContinuation
@@ -1446,6 +1692,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           figureCatalog: theoryFigureCatalog,
           examFiguresCatalog,
           attachments: upload.attachments,
+          contentLanguage,
         },
         controller.signal
       );
@@ -1486,21 +1733,28 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         "official",
         "",
         "unclassified",
-        lookup
+        lookup,
+        contentLanguage
       );
 
       if (candidates.length === 0) {
         if (isContinuation) {
           setCanContinueOfficial(false);
           setTruncatedNotice(null);
-          setStatusMsg("No se encontraron más preguntas nuevas en el PDF.");
+          setStatusMsg(
+            tr(
+              "No se encontraron más preguntas nuevas en el PDF.",
+              "No more new questions were found in the PDF."
+            )
+          );
           lastRetryRef.current = null;
           return;
         }
         setErrorMsg(
-          `No se encontraron preguntas tipo test claras en este PDF. ${warnings.join(
-            " · "
-          )}`
+          tr(
+            `No se encontraron preguntas tipo test claras en este PDF. ${warnings.join(" · ")}`,
+            `No clear multiple-choice questions were found in this PDF. ${warnings.join(" · ")}`
+          )
         );
         setCanRetry(true);
         return;
@@ -1526,7 +1780,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       if (extractRes.mayBeTruncated) {
         setCanContinueOfficial(true);
         setTruncatedNotice(
-          `Este examen es largo (llevas ${nextOfficial.length} preguntas extraídas). Pulsa «Extraer siguientes 25 preguntas» para continuar sin repetirlas.`
+          tr(
+            `Este examen es largo (llevas ${nextOfficial.length} preguntas extraídas). Pulsa «Extraer siguientes 25 preguntas» para continuar sin repetirlas.`,
+            `This exam is long (${nextOfficial.length} questions extracted so far). Click "Extract next 25 questions" to continue without duplicates.`
+          )
         );
       } else {
         setCanContinueOfficial(false);
@@ -1544,7 +1801,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       );
       if (isContinuation) {
         setStatusMsg(
-          `Se han añadido ${candidates.length} pregunta(s) oficial(es) más (total: ${nextOfficial.length}).`
+          tr(
+            `Se han añadido ${candidates.length} pregunta(s) oficial(es) más (total: ${nextOfficial.length}).`,
+            `Added ${candidates.length} more official question(s) (total: ${nextOfficial.length}).`
+          )
         );
       } else {
         setStep("official_choice");
@@ -1570,7 +1830,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
     const controller = startRequest();
     try {
       setBusy(
-        "Generando preguntas extra con IA (con gráficas/tablas y figuras de teoría)…"
+        tr(
+          "Generando preguntas extra con IA (con gráficas/tablas y figuras de teoría)…",
+          "Generating extra AI questions (with charts/tables and theory figures)…"
+        )
       );
       const { chunksText: theoryText } = await loadTheoryChunksText(5);
       if (controller.signal.aborted) return;
@@ -1605,6 +1868,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             !upload.scannedOrSparse && upload.text.length > 300
               ? []
               : upload.attachments,
+          contentLanguage,
         },
         controller.signal
       );
@@ -1617,12 +1881,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         "variant",
         "",
         "unclassified",
-        buildFigureLookupList()
+        buildFigureLookupList(),
+        contentLanguage
       );
 
       if (candidates.length === 0) {
         setErrorMsg(
-          `No se pudieron generar preguntas extra válidas. ${warnings.join(" · ")}`
+          tr(
+            `No se pudieron generar preguntas extra válidas. ${warnings.join(" · ")}`,
+            `Could not generate valid extra questions. ${warnings.join(" · ")}`
+          )
         );
         setCanRetry(true);
         return;
@@ -1633,7 +1901,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       setOfficialWarnings((prev) => [...prev, ...warnings]);
       setStep("official_with_extra");
       setStatusMsg(
-        `Añadidas ${candidates.length} pregunta(s) extra con IA para practicar junto a las oficiales.`
+        tr(
+          `Añadidas ${candidates.length} pregunta(s) extra con IA para practicar junto a las oficiales.`,
+          `Added ${candidates.length} extra AI question(s) to practice alongside the official ones.`
+        )
       );
     } catch (err) {
       if (isAbortedError(err)) return;
@@ -1717,12 +1988,23 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   ) => {
     const selected = list.filter((it) => it.selected);
     if (selected.length === 0) {
-      props.onNotify("Marca al menos una pregunta para guardar.", "warn");
+      props.onNotify(
+        tr(
+          "Marca al menos una pregunta para guardar.",
+          "Select at least one question to save."
+        ),
+        "warn"
+      );
       return;
     }
     setErrorMsg(null);
     try {
-      setBusy("Guardando preguntas y figuras vinculadas…");
+      setBusy(
+        tr(
+          "Guardando preguntas y figuras vinculadas…",
+          "Saving questions and linked figures…"
+        )
+      );
       let tempToSaved = new Map<string, VisualFigureMeta>();
       if (saveExamCropsNow && upload?.savedFile && examCrops.some((c) => c.keep)) {
         tempToSaved = await persistKeptCrops(
@@ -1738,11 +2020,18 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         props.onGoToQuiz();
       } else {
         setStatusMsg(
-          `${docs.length} pregunta(s) guardadas en tu banco${
-            tempToSaved.size > 0
-              ? ` junto a ${tempToSaved.size} imagen(es) recortada(s)`
-              : ""
-          }. Ya puedes empezar a hacer test.`
+          tr(
+            `${docs.length} pregunta(s) guardadas en tu banco${
+              tempToSaved.size > 0
+                ? ` junto a ${tempToSaved.size} imagen(es) recortada(s)`
+                : ""
+            }. Ya puedes empezar a hacer test.`,
+            `${docs.length} question(s) saved to your bank${
+              tempToSaved.size > 0
+                ? ` along with ${tempToSaved.size} cropped image(s)`
+                : ""
+            }. You can start practicing now.`
+          )
         );
       }
     } catch (err) {
@@ -1789,11 +2078,13 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
   };
 
   const linkableFigures = useMemo(() => {
+    const examTag = tr("Examen", "Exam");
+    const theoryTag = tr("Teoría", "Theory");
     const examOpts = examCrops
       .filter((c) => c.keep)
       .map((c) => ({
         id: c.tempId,
-        label: `[Examen p.${c.pageNumber}] ${c.title}`,
+        label: `[${examTag} p.${c.pageNumber}] ${c.title}`,
         spec: {
           type: "figure" as const,
           figureId: c.tempId,
@@ -1807,7 +2098,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       }));
     const savedOpts = figures.map((f) => ({
       id: f.id,
-      label: `[${f.role === "theory" ? "Teoría" : "Examen"} p.${f.pageNumber}] ${f.title}`,
+      label: `[${f.role === "theory" ? theoryTag : examTag} p.${f.pageNumber}] ${f.title}`,
       spec: {
         type: "figure" as const,
         figureId: f.id,
@@ -1820,7 +2111,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       },
     }));
     return [...examOpts, ...savedOpts];
-  }, [examCrops, figures, upload?.name]);
+  }, [examCrops, figures, upload?.name, tr]);
 
   const renderCandidateCard = (it: CandidateQuestion) => {
     const isExtra = it.origin !== "official";
@@ -1860,14 +2151,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   : "bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]"
               }`}
             >
-              {isExtra ? "Extra IA" : "Oficial"}
+              {isExtra ? tr("Extra IA", "AI Extra") : tr("Oficial", "Official")}
             </span>
             <span className="text-[var(--text-muted)]">
               {it.type === "tf"
-                ? "V/F"
+                ? tr("V/F", "T/F")
                 : it.type === "multi"
-                  ? "Múltiple"
-                  : "Única"}
+                  ? tr("Múltiple", "Multiple")
+                  : tr("Única", "Single")}
             </span>
           </label>
 
@@ -1884,7 +2175,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               }
               className="min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-xs"
             >
-              <option value="">Sin bloque</option>
+              <option value="">{tr("Sin bloque", "No block")}</option>
               {blocks.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
@@ -1905,7 +2196,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               }}
               className="min-h-[32px] rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-xs"
             >
-              <option value="unclassified">Sin tema</option>
+              <option value="unclassified">{tr("Sin tema", "No topic")}</option>
               {topics
                 .filter((t) => !it.blockId || t.blockId === it.blockId)
                 .map((t) => (
@@ -1919,8 +2210,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
         {it.duplicateReason && (
           <p className="mt-2 text-xs font-medium text-[var(--accent-amber)]">
-            {isExtra ? "Pregunta muy similar" : "Duplicado exacto"}:{" "}
-            {it.duplicateReason}
+            {isExtra
+              ? tr("Pregunta muy similar", "Very similar question")
+              : tr("Duplicado exacto", "Exact duplicate")}
+            : {it.duplicateReason}
           </p>
         )}
 
@@ -1944,7 +2237,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
         {(linkableFigures.length > 0 || it.visualText) && (
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
             <span className="font-semibold text-[var(--text-muted)]">
-              Apoyo visual:
+              {tr("Apoyo visual:", "Visual aid:")}
             </span>
             <select
               value={currentFigId}
@@ -1965,9 +2258,13 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               }}
               className="min-h-[28px] max-w-full flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2 text-[11px]"
             >
-              <option value="">Sin imagen ni gráfica</option>
+              <option value="">
+                {tr("Sin imagen ni gráfica", "No image or chart")}
+              </option>
               {currentFigId === "__generated__" && (
-                <option value="__generated__">Gráfica / tabla generada por IA</option>
+                <option value="__generated__">
+                  {tr("Gráfica / tabla generada por IA", "AI-generated chart / table")}
+                </option>
               )}
               {linkableFigures.map((lf) => (
                 <option key={lf.id} value={lf.id}>
@@ -1988,8 +2285,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   aria-pressed={isCorrect}
                   title={
                     isCorrect
-                      ? "Marcada como correcta (pulsa para cambiar)"
-                      : "Pulsa para marcar como respuesta correcta"
+                      ? tr(
+                          "Marcada como correcta (pulsa para cambiar)",
+                          "Marked as correct (click to change)"
+                        )
+                      : tr(
+                          "Pulsa para marcar como respuesta correcta",
+                          "Click to mark as correct answer"
+                        )
                   }
                   onClick={() =>
                     updateCandidate(it.tempId, (q) => {
@@ -2014,7 +2317,15 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       : "border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] hover:border-[var(--accent-ok)] hover:text-[var(--text)]"
                   }`}
                 >
-                  {it.type === "tf" ? (oi === 0 ? "V" : "F") : LETTERS[oi]}
+                  {it.type === "tf"
+                    ? /^true$/i.test(String(it.options[0] || "").trim())
+                      ? oi === 0
+                        ? "T"
+                        : "F"
+                      : oi === 0
+                        ? "V"
+                        : "F"
+                    : LETTERS[oi]}
                 </button>
                 <input
                   type="text"
@@ -2039,13 +2350,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
 
         <details className="mt-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface2)]/60 px-2.5 py-1.5 text-xs">
           <summary className="cursor-pointer font-semibold text-[var(--text-muted)] hover:text-[var(--text)]">
-            Explicación y cita fuente
+            {tr("Explicación y cita fuente", "Explanation and source quote")}
             {it.sourceSection ? ` · ${it.sourceSection}` : ""}
           </summary>
           <div className="mt-2 space-y-2 pb-1">
             <textarea
               rows={2}
-              placeholder="Explicación de la respuesta correcta…"
+              placeholder={tr(
+                "Explicación de la respuesta correcta…",
+                "Explanation of the correct answer…"
+              )}
               value={it.explanation}
               onChange={(e) =>
                 updateCandidate(it.tempId, (q) => ({
@@ -2058,7 +2372,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="text"
-                placeholder="Artículo, apartado o página"
+                placeholder={tr(
+                  "Artículo, apartado o página",
+                  "Article, section, or page"
+                )}
                 value={it.sourceSection || ""}
                 onChange={(e) =>
                   updateCandidate(it.tempId, (q) => ({
@@ -2070,7 +2387,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               />
               <input
                 type="text"
-                placeholder="Cita literal breve (opcional)"
+                placeholder={tr(
+                  "Cita literal breve (opcional)",
+                  "Brief verbatim quote (optional)"
+                )}
                 value={it.sourceQuote || ""}
                 onChange={(e) =>
                   updateCandidate(it.tempId, (q) => ({
@@ -2105,7 +2425,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 type="button"
                 onClick={resetFlow}
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                aria-label="Volver a subir PDF"
+                aria-label={tr("Volver a subir PDF", "Back to PDF upload")}
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
@@ -2113,35 +2433,82 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             <div>
               <h2 className="text-base font-bold sm:text-lg">
                 {step === "upload"
-                  ? "Subir archivos PDF"
+                  ? tr("Subir archivos PDF", "Upload PDF files")
                   : step === "choose_role"
-                    ? "¿Qué contiene este PDF?"
+                    ? tr("¿Qué contiene este PDF?", "What does this PDF contain?")
                     : step === "theory"
-                      ? "PDF de teoría"
+                      ? tr("PDF de teoría", "Theory PDF")
                       : step === "theory_done"
-                        ? "Teoría guardada"
+                        ? tr("Teoría guardada", "Theory saved")
                         : step === "official_choice"
-                          ? "Preguntas tipo test analizadas"
-                          : "Oficiales + preguntas extra con IA"}
+                          ? tr("Preguntas tipo test analizadas", "Multiple-choice questions analyzed")
+                          : tr("Oficiales + preguntas extra con IA", "Official + extra AI questions")}
               </h2>
               {step === "upload" && (
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Arrastra o elige un archivo PDF. Extraemos automáticamente su
-                  texto y sus gráficas, tablas o casos clínicos.
+                  {tr(
+                    "Arrastra o elige un archivo PDF. Extraemos automáticamente su texto y sus gráficas, tablas o casos clínicos.",
+                    "Drag or choose a PDF file. We automatically extract its text along with charts, tables, or clinical cases."
+                  )}
                 </p>
               )}
             </div>
           </div>
 
-          {questions.length > 0 && props.onGoToQuiz && (
-            <button
-              type="button"
-              onClick={props.onGoToQuiz}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[var(--accent-ok)] px-3.5 text-xs font-bold text-[#0b1120] hover:opacity-90 whitespace-nowrap"
-            >
-              <span>Hacer test ({questions.length})</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-[var(--text-muted)] whitespace-nowrap">
+                {tr("Idioma PDF", "PDF language")}
+              </span>
+              <div
+                role="group"
+                aria-label={tr(
+                  "Idioma del PDF y de las preguntas generadas",
+                  "PDF content and question generation language"
+                )}
+                title={tr(
+                  "Idioma en el que se analiza este PDF y se generan sus preguntas (independiente del idioma de la web).",
+                  "Language used to analyze this PDF and generate its questions (independent from the interface language)."
+                )}
+                className="inline-flex items-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] p-0.5 text-xs"
+              >
+                {(
+                  [
+                    { id: "es", label: "Español" },
+                    { id: "en", label: "English" },
+                  ] as const
+                ).map((cl) => {
+                  const active = contentLanguage === cl.id;
+                  return (
+                    <button
+                      key={cl.id}
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => handleChangeLanguage(cl.id)}
+                      aria-pressed={active}
+                      className={`min-h-[32px] rounded-[10px] px-2.5 font-semibold transition-colors whitespace-nowrap disabled:opacity-60 ${
+                        active
+                          ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                          : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      {cl.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {questions.length > 0 && props.onGoToQuiz && (
+              <button
+                type="button"
+                onClick={props.onGoToQuiz}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent-ok)] px-3.5 text-xs font-bold text-white hover:opacity-90 whitespace-nowrap"
+              >
+                <span>{tr(`Hacer test (${questions.length})`, `Take quiz (${questions.length})`)}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Cupo de IA por hora y por día */}
@@ -2149,18 +2516,21 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
           <div className="mt-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)]/70 px-3 py-2 text-[11px] text-[var(--text-muted)] tabular-nums">
               <span>
-                Cupo de IA:{" "}
+                {tr("Cupo de IA:", "AI quota:")}{" "}
                 <strong className="text-[var(--text)]">
                   {quota.hour.remaining}/{quota.hour.limit}
                 </strong>{" "}
-                disponibles esta hora ·{" "}
+                {tr("disponibles esta hora ·", "left this hour ·")}{" "}
                 <strong className="text-[var(--text)]">
                   {quota.day.remaining}/{quota.day.limit}
                 </strong>{" "}
-                hoy
+                {tr("hoy", "today")}
               </span>
               <span>
-                Reinicio diario en {formatQuotaReset(quota.day.resetInSec)}
+                {tr(
+                  `Reinicio diario ${formatQuotaReset(quota.day.resetInSec, lang)}`,
+                  `Daily reset ${formatQuotaReset(quota.day.resetInSec, lang)}`
+                )}
               </span>
             </div>
             {quotaAlert && (
@@ -2204,13 +2574,19 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 <Upload className="h-7 w-7" />
               </div>
               <p className="mt-4 text-base font-bold">
-                Arrastra tu PDF aquí
+                {tr("Arrastra tu PDF aquí", "Drag your PDF here")}
               </p>
               <p className="mt-1 text-sm text-[var(--text-muted)]">
-                o pulsa para seleccionarlo desde tu dispositivo
+                {tr(
+                  "o pulsa para seleccionarlo desde tu dispositivo",
+                  "or click to choose it from your device"
+                )}
               </p>
               <p className="mt-3 text-xs text-[var(--text-muted)]">
-                Solo archivos PDF · Máx. 20 MB · Hasta {MAX_PDF_TEXT_PAGES} páginas de texto
+                {tr(
+                  `Solo archivos PDF · Máx. 20 MB · Hasta ${MAX_PDF_TEXT_PAGES} páginas de texto`,
+                  `PDF files only · Max. 20 MB · Up to ${MAX_PDF_TEXT_PAGES} text pages`
+                )}
               </p>
               <input
                 ref={inputRef}
@@ -2233,7 +2609,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-3.5 text-xs font-semibold hover:border-[var(--primary)] disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-[var(--accent-cyan)]" />
-                  <span>Generar preguntas desde mi teoría guardada</span>
+                  <span>
+                    {tr(
+                      "Generar preguntas desde mi teoría guardada",
+                      "Generate questions from my saved theory"
+                    )}
+                  </span>
                 </button>
               </div>
             )}
@@ -2248,7 +2629,8 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 <FileText className="h-4 w-4 shrink-0 text-[var(--accent-cyan)]" />
                 <span className="truncate text-sm font-semibold">{upload.name}</span>
                 <span className="shrink-0 font-mono text-xs text-[var(--text-muted)] tabular-nums">
-                  {formatBytes(upload.sizeBytes)} · {upload.pageCount} pág.
+                  {formatBytes(upload.sizeBytes)} · {upload.pageCount}{" "}
+                  {tr("pág.", "p.")}
                 </span>
               </div>
               <button
@@ -2256,22 +2638,33 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 onClick={resetFlow}
                 className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)]"
               >
-                {busy ? "Cancelar y cambiar" : "Cambiar PDF"}
+                {busy
+                  ? tr("Cancelar y cambiar", "Cancel and change")
+                  : tr("Cambiar PDF", "Change PDF")}
               </button>
             </div>
             {upload.sizeBytes > 5 * 1024 * 1024 && (
               <p className="text-xs text-[var(--accent-amber)]">
-                Este PDF pesa más de 5 MB: en conexión móvil puede tardar un poco más en analizarse.
+                {tr(
+                  "Este PDF pesa más de 5 MB: en conexión móvil puede tardar un poco más en analizarse.",
+                  "This PDF is larger than 5 MB: analysis may take a bit longer on a mobile connection."
+                )}
               </p>
             )}
             {upload.pageCount > MAX_PDF_TEXT_PAGES && (
               <p className="text-xs text-[var(--accent-amber)]">
-                Este PDF tiene {upload.pageCount} páginas; se han leído las primeras {MAX_PDF_TEXT_PAGES} para mantener fluidez. Si necesitas trabajar con las páginas restantes, divide el PDF.
+                {tr(
+                  `Este PDF tiene ${upload.pageCount} páginas; se han leído las primeras ${MAX_PDF_TEXT_PAGES} para mantener fluidez. Si necesitas trabajar con las páginas restantes, divide el PDF.`,
+                  `This PDF has ${upload.pageCount} pages; only the first ${MAX_PDF_TEXT_PAGES} were read to keep performance smooth. Split the PDF if you need the remaining pages.`
+                )}
               </p>
             )}
             {upload.scannedOrSparse && (
               <p className="text-xs text-[var(--accent-amber)]">
-                Este PDF parece escaneado o con poco texto seleccionable; se enviará completo a la IA para su lectura visual.
+                {tr(
+                  "Este PDF parece escaneado o con poco texto seleccionable; se enviará completo a la IA para su lectura visual.",
+                  "This PDF appears scanned or has little selectable text; the full file will be sent for visual reading."
+                )}
               </p>
             )}
           </div>
@@ -2290,11 +2683,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]">
                   <BookOpen className="h-5 w-5" />
                 </div>
-                <h3 className="mt-3.5 text-base font-bold">Es teoría / apuntes</h3>
+                <h3 className="mt-3.5 text-base font-bold">
+                  {tr("Es teoría / apuntes", "It's theory / notes")}
+                </h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                  Detecta los bloques y temas, guarda el texto y (si lo activas)
-                  recorta sus gráficas, tablas o casos clínicos para tu biblioteca
-                  visual.
+                  {tr(
+                    "Detecta los bloques y temas, guarda el texto y (si lo activas) recorta sus gráficas, tablas o casos clínicos para tu biblioteca visual.",
+                    "Detects blocks and topics, saves the text, and (if enabled) crops charts, tables, or clinical cases for your visual library."
+                  )}
                 </p>
               </button>
 
@@ -2308,11 +2704,13 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   <ClipboardCheck className="h-5 w-5" />
                 </div>
                 <h3 className="mt-3.5 text-base font-bold">
-                  Son preguntas tipo test
+                  {tr("Son preguntas tipo test", "It's a multiple-choice exam")}
                 </h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                  Extrae las preguntas oficiales, permite corregir su clave antes
-                  de guardar y vincula imágenes si activas el escaneo opcional.
+                  {tr(
+                    "Extrae las preguntas oficiales, permite corregir su clave antes de guardar y vincula imágenes si activas el escaneo opcional.",
+                    "Extracts official questions, lets you fix the answer key before saving, and links images if you enable optional scanning."
+                  )}
                 </p>
               </button>
             </div>
@@ -2325,9 +2723,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 onChange={(e) => setScanOfficialFigures(e.target.checked)}
               />
               <span className="leading-relaxed">
-                <strong>Opcional (exámenes):</strong> escanear y recortar gráficas,
-                tablas o imágenes del PDF tipo test. Déjala desmarcada en PDFs de
-                solo texto (leyes, Derecho, apuntes) para ir mucho más rápido.
+                <strong>{tr("Opcional (exámenes):", "Optional (exams):")}</strong>{" "}
+                {tr(
+                  "escanear y recortar gráficas, tablas o imágenes del PDF tipo test. Déjala desmarcada en PDFs de solo texto (leyes, Derecho, apuntes) para ir mucho más rápido.",
+                  "scan and crop charts, tables, or images from the exam PDF. Leave unchecked for text-only PDFs (law, essays, notes) for much faster processing."
+                )}
               </span>
             </label>
           </div>
@@ -2345,8 +2745,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     onChange={(e) => setScanTheoryFigures(e.target.checked)}
                   />
                   <span>
-                    Detectar y guardar también gráficas, tablas e imágenes del
-                    PDF en mi biblioteca visual (primeras {Math.min(upload.pageCount, MAX_FIGURE_SCAN_PAGES)} pág.)
+                    {tr(
+                      `Detectar y guardar también gráficas, tablas e imágenes del PDF en mi biblioteca visual (primeras ${Math.min(upload.pageCount, MAX_FIGURE_SCAN_PAGES)} pág.)`,
+                      `Also detect and save charts, tables, and images from this PDF to my visual library (first ${Math.min(upload.pageCount, MAX_FIGURE_SCAN_PAGES)} pages)`
+                    )}
                   </span>
                 </label>
 
@@ -2360,8 +2762,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     <Layers className="h-4 w-4" />
                     <span>
                       {scanTheoryFigures
-                        ? "Detectar bloques, figuras y guardar"
-                        : "Detectar bloques y guardar teoría"}
+                        ? tr(
+                            "Detectar bloques, figuras y guardar",
+                            "Detect blocks, figures, and save"
+                          )
+                        : tr(
+                            "Detectar bloques y guardar teoría",
+                            "Detect blocks and save theory"
+                          )}
                     </span>
                   </button>
                   <button
@@ -2371,7 +2779,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-sm font-semibold hover:border-[var(--accent-cyan)] disabled:opacity-50"
                   >
                     <span>
-                      Guardar teoría{selectedTheoryCropCount > 0 ? ` y figuras (${selectedTheoryCropCount})` : ""} sin detectar bloques
+                      {tr(
+                        `Guardar teoría${selectedTheoryCropCount > 0 ? ` y figuras (${selectedTheoryCropCount})` : ""} sin detectar bloques`,
+                        `Save theory${selectedTheoryCropCount > 0 ? ` and figures (${selectedTheoryCropCount})` : ""} without detecting blocks`
+                      )}
                     </span>
                   </button>
                   {theoryCrops.length === 0 && (
@@ -2381,7 +2792,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       onClick={() => void handleScanTheoryFiguresOnly()}
                       className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold hover:border-[var(--primary)] disabled:opacity-50"
                     >
-                      <span>Solo detectar figuras</span>
+                      <span>{tr("Solo detectar figuras", "Detect figures only")}</span>
                     </button>
                   )}
                 </div>
@@ -2390,8 +2801,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   <FigureCropReviewGrid
                     crops={theoryCrops}
                     blocks={blocks}
-                    heading="Figuras detectadas en teoría"
-                    subtitle="Se guardarán en tu biblioteca para vincularlas automáticamente con exámenes futuros."
+                    heading={tr("Figuras detectadas en teoría", "Figures detected in theory")}
+                    subtitle={tr(
+                      "Se guardarán en tu biblioteca para vincularlas automáticamente con exámenes futuros.",
+                      "They will be saved to your library to link automatically with future exams."
+                    )}
                     onChange={setTheoryCrops}
                   />
                 )}
@@ -2402,10 +2816,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface2)] p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-bold">
-                        Bloques y temas detectados ({detectedTree.filter((b) => b.keep).length})
+                        {tr(
+                          `Bloques y temas detectados (${detectedTree.filter((b) => b.keep).length})`,
+                          `Detected blocks and topics (${detectedTree.filter((b) => b.keep).length})`
+                        )}
                       </h3>
                       <span className="text-xs text-[var(--text-muted)]">
-                        Desmarca o edita los que no quieras guardar.
+                        {tr(
+                          "Desmarca o edita los que no quieras guardar.",
+                          "Uncheck or edit any you don't want to save."
+                        )}
                       </span>
                     </div>
                     <div className="max-h-[380px] space-y-2.5 overflow-y-auto pr-1">
@@ -2446,11 +2866,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                                 }}
                                 className="min-h-[36px] flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface2)] px-2.5 text-sm font-semibold disabled:opacity-75"
                               />
-                              {isExistingBlock && (
-                                <span className="rounded-md bg-[var(--accent-amber)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--accent-amber)] whitespace-nowrap">
-                                  Ya existe (sin duplicar)
-                                </span>
-                              )}
+                                {isExistingBlock && (
+                                  <span className="rounded-md bg-[var(--accent-amber)]/15 px-2 py-0.5 text-[11px] font-bold text-[var(--accent-amber)] whitespace-nowrap">
+                                    {tr("Ya existe (sin duplicar)", "Already exists (skipped)")}
+                                  </span>
+                                )}
                             </div>
                             <div className="mt-2 space-y-1.5 pl-6">
                               {b.topics.map((t, ti) => (
@@ -2484,7 +2904,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                                   />
                                   {t.alreadyExists && (
                                     <span className="text-[11px] font-semibold text-[var(--accent-amber)] whitespace-nowrap">
-                                      Ya existe
+                                      {tr("Ya existe", "Already exists")}
                                     </span>
                                   )}
                                 </div>
@@ -2501,8 +2921,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   <FigureCropReviewGrid
                     crops={theoryCrops}
                     blocks={blocks}
-                    heading="Figuras detectadas en teoría"
-                    subtitle="Desmarca portadas o iconos y edita el título para mejorar la vinculación con tus exámenes."
+                    heading={tr("Figuras detectadas en teoría", "Figures detected in theory")}
+                    subtitle={tr(
+                      "Desmarca portadas o iconos y edita el título para mejorar la vinculación con tus exámenes.",
+                      "Uncheck covers or icons and edit titles to improve matching with your exams."
+                    )}
                     onChange={setTheoryCrops}
                   />
                 )}
@@ -2518,7 +2941,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     }}
                     className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 text-xs font-semibold"
                   >
-                    Cancelar
+                    {tr("Cancelar", "Cancel")}
                   </button>
                   <button
                     type="button"
@@ -2528,10 +2951,18 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   >
                     <Check className="h-4 w-4" />
                     <span>
-                      Guardar bloques, teoría
-                      {selectedTheoryCropCount > 0
-                        ? ` y ${selectedTheoryCropCount} figura(s)`
-                        : ""}
+                      {tr(
+                        `Guardar bloques, teoría${
+                          selectedTheoryCropCount > 0
+                            ? ` y ${selectedTheoryCropCount} figura(s)`
+                            : ""
+                        }`,
+                        `Save blocks, theory${
+                          selectedTheoryCropCount > 0
+                            ? `, and ${selectedTheoryCropCount} figure(s)`
+                            : ""
+                        }`
+                      )}
                     </span>
                   </button>
                 </div>
@@ -2546,9 +2977,17 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             <div className="flex items-start gap-2.5 rounded-xl border border-[var(--accent-ok)]/50 bg-[var(--accent-ok)]/10 p-4 text-sm text-[var(--accent-ok)]">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
               <div className="text-[var(--text)]">
-                <p className="font-bold">¡Listo! Tu teoría ya forma parte de la asignatura.</p>
+                <p className="font-bold">
+                  {tr(
+                    "¡Listo! Tu teoría ya forma parte de la asignatura.",
+                    "All set! Your theory is now part of this subject."
+                  )}
+                </p>
                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Puedes generar preguntas ahora (incluyendo gráficas/tablas y figuras guardadas) o subir un examen en PDF.
+                  {tr(
+                    "Puedes generar preguntas ahora (incluyendo gráficas/tablas y figuras guardadas) o subir un examen en PDF.",
+                    "You can generate questions now (including charts/tables and saved figures) or upload an exam PDF."
+                  )}
                 </p>
               </div>
             </div>
@@ -2560,7 +2999,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
               >
                 <Sparkles className="h-4 w-4" />
-                <span>Generar preguntas desde esta teoría</span>
+                <span>
+                  {tr(
+                    "Generar preguntas desde esta teoría",
+                    "Generate questions from this theory"
+                  )}
+                </span>
               </button>
               {theoryChunkTotal > theoryChunkCursor && (
                 <button
@@ -2571,7 +3015,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 >
                   <Sparkles className="h-4 w-4" />
                   <span>
-                    Generar del siguiente tramo ({theoryChunkTotal - theoryChunkCursor} rest.)
+                    {tr(
+                      `Generar del siguiente tramo (${theoryChunkTotal - theoryChunkCursor} rest.)`,
+                      `Generate next batch (${theoryChunkTotal - theoryChunkCursor} left)`
+                    )}
                   </span>
                 </button>
               )}
@@ -2582,7 +3029,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold hover:border-[var(--primary)]"
               >
                 <Upload className="h-4 w-4" />
-                <span>Subir otro PDF</span>
+                <span>{tr("Subir otro PDF", "Upload another PDF")}</span>
               </button>
             </div>
           </div>
@@ -2594,7 +3041,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             {upload?.styleSummary && (
               <div className="rounded-xl border border-[var(--accent-violet)]/40 bg-[var(--accent-violet)]/10 px-3.5 py-2.5 text-xs">
                 <span className="font-bold text-[var(--accent-violet)]">
-                  Estilo detectado:{" "}
+                  {tr("Estilo detectado:", "Detected style:")}{" "}
                 </span>
                 <span className="text-[var(--text)]/90">{upload.styleSummary}</span>
               </div>
@@ -2604,8 +3051,14 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               <FigureCropReviewGrid
                 crops={examCrops}
                 blocks={blocks}
-                heading="Imágenes recortadas de este examen"
-                subtitle="Las figuras marcadas se guardarán al confirmar tus preguntas y quedarán vinculadas."
+                heading={tr(
+                  "Imágenes recortadas de este examen",
+                  "Cropped images from this exam"
+                )}
+                subtitle={tr(
+                  "Las figuras marcadas se guardarán al confirmar tus preguntas y quedarán vinculadas.",
+                  "Checked figures will be saved and linked when you confirm your questions."
+                )}
                 onChange={setExamCrops}
               />
             )}
@@ -2613,13 +3066,24 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             {step === "official_choice" && (
               <div className="rounded-2xl border border-[var(--primary)]/50 bg-[var(--primary)]/10 p-4">
                 <p className="text-sm font-bold">
-                  Hemos extraído {officialCandidates.length} pregunta
-                  {officialCandidates.length === 1 ? "" : "s"} oficiales
-                  divididas en {groupedCandidates.length} bloque
-                  {groupedCandidates.length === 1 ? "" : "s"}.
+                  {tr(
+                    `Hemos extraído ${officialCandidates.length} pregunta${
+                      officialCandidates.length === 1 ? "" : "s"
+                    } oficiales divididas en ${groupedCandidates.length} bloque${
+                      groupedCandidates.length === 1 ? "" : "s"
+                    }.`,
+                    `We extracted ${officialCandidates.length} official question${
+                      officialCandidates.length === 1 ? "" : "s"
+                    } grouped into ${groupedCandidates.length} block${
+                      groupedCandidates.length === 1 ? "" : "s"
+                    }.`
+                  )}
                 </p>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  ¿Deseas añadir preguntas extra con IA para practicar (con gráficas/tablas nuevas y figuras de tu teoría) o guardar únicamente las oficiales?
+                  {tr(
+                    "¿Deseas añadir preguntas extra con IA para practicar (con gráficas/tablas nuevas y figuras de tu teoría) o guardar únicamente las oficiales?",
+                    "Would you like to add extra AI questions for practice (with new charts/tables and figures from your theory) or save only the official ones?"
+                  )}
                 </p>
                 <div className="mt-3.5 flex flex-wrap gap-2.5">
                   <button
@@ -2629,7 +3093,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-xs font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
                   >
                     <Sparkles className="h-4 w-4" />
-                    <span>Añadir preguntas extra con IA</span>
+                    <span>
+                      {tr(
+                        "Añadir preguntas extra con IA",
+                        "Add extra AI questions"
+                      )}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -2645,7 +3114,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--accent-ok)] px-4 text-xs font-bold text-[#0b1120] hover:opacity-90 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4" />
-                    <span>Guardar solo oficiales ({selectedOfficialCount})</span>
+                    <span>
+                      {tr(
+                        `Guardar solo oficiales (${selectedOfficialCount})`,
+                        `Save official only (${selectedOfficialCount})`
+                      )}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -2655,10 +3129,16 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-ok)]/50 bg-[var(--accent-ok)]/10 p-4">
                 <div className="text-xs sm:text-sm">
                   <strong className="text-[var(--accent-ok)]">
-                    {selectedOfficialCount} oficiales + {selectedExtraCount} extra con IA
+                    {tr(
+                      `${selectedOfficialCount} oficiales + ${selectedExtraCount} extra con IA`,
+                      `${selectedOfficialCount} official + ${selectedExtraCount} AI extra`
+                    )}
                   </strong>{" "}
                   <span className="text-[var(--text-muted)]">
-                    listas para guardar en tu banco.
+                    {tr(
+                      "listas para guardar en tu banco.",
+                      "ready to save to your bank."
+                    )}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -2675,7 +3155,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     }
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 text-xs font-bold hover:border-[var(--accent-ok)] disabled:opacity-50"
                   >
-                    <span>Guardar en banco</span>
+                    <span>{tr("Guardar en banco", "Save to bank")}</span>
                   </button>
                   <button
                     type="button"
@@ -2691,7 +3171,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--accent-ok)] px-4 text-xs font-bold text-[#0b1120] hover:opacity-90 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4" />
-                    <span>Guardar e ir a Test</span>
+                    <span>{tr("Guardar e ir a Test", "Save and go to Quiz")}</span>
                   </button>
                 </div>
               </div>
@@ -2708,7 +3188,12 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                     className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent-amber)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--primary)] disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5 text-[var(--accent-amber)]" />
-                    <span>Extraer siguientes 25 preguntas</span>
+                    <span>
+                      {tr(
+                        "Extraer siguientes 25 preguntas",
+                        "Extract next 25 questions"
+                      )}
+                    </span>
                   </button>
                 )}
               </div>
@@ -2736,12 +3221,19 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                           style={{ backgroundColor: block?.colorHex || "#F59E0B" }}
                         />
                         <h3 className="text-sm font-bold">
-                          {block ? block.name : "Sin bloque asignado"}
+                          {block
+                            ? block.name
+                            : tr("Sin bloque asignado", "Unassigned block")}
                         </h3>
                       </div>
                       <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
-                        {offCount} oficial{offCount === 1 ? "" : "es"}
-                        {extCount > 0 ? ` · ${extCount} extra IA` : ""}
+                        {tr(
+                          `${offCount} oficial${offCount === 1 ? "" : "es"}`,
+                          `${offCount} official`
+                        )}
+                        {extCount > 0
+                          ? tr(` · ${extCount} extra IA`, ` · ${extCount} AI extra`)
+                          : ""}
                       </span>
                     </div>
                     <div className="space-y-2.5">
@@ -2767,11 +3259,11 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 onClick={() => {
                   cancelActiveRequest();
                   setBusy(null);
-                  setStatusMsg("Análisis cancelado.");
+                  setStatusMsg(tr("Análisis cancelado.", "Analysis canceled."));
                 }}
                 className="rounded-lg border border-[var(--accent-cyan)]/40 bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent-bad)] hover:text-[var(--accent-bad)]"
               >
-                Cancelar
+                {tr("Cancelar", "Cancel")}
               </button>
             )}
           </div>
@@ -2793,7 +3285,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--accent-bad)]/50 bg-[var(--surface)] px-2.5 py-1.5 text-xs font-bold text-[var(--text)] hover:border-[var(--primary)]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reintentar</span>
+                <span>{tr("Reintentar", "Retry")}</span>
               </button>
             )}
           </div>
@@ -2810,7 +3302,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold">
-            Archivos registrados ({sourceFiles.length})
+            {tr(
+              `Archivos registrados (${sourceFiles.length})`,
+              `Registered files (${sourceFiles.length})`
+            )}
           </h2>
           {hasSavedTheoryChunks && step === "upload" && (
             <button
@@ -2820,14 +3315,17 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--primary)]/15 px-3 text-xs font-bold text-[var(--primary)] hover:bg-[var(--primary)]/25 disabled:opacity-50 whitespace-nowrap"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span>Generar desde teoría</span>
+              <span>{tr("Generar desde teoría", "Generate from theory")}</span>
             </button>
           )}
         </div>
 
         {sourceFiles.length === 0 ? (
           <p className="mt-2 text-sm text-[var(--text-muted)]">
-            Todavía no hay archivos PDF registrados en {subject.name}.
+            {tr(
+              `Todavía no hay archivos PDF registrados en ${subject.name}.`,
+              `No PDF files registered in ${subject.name} yet.`
+            )}
           </p>
         ) : (
           <div className="mt-4 space-y-2.5">
@@ -2853,23 +3351,34 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                               : "bg-[var(--accent-cyan)]/15 text-[var(--accent-cyan)]"
                           }`}
                         >
-                          {f.role === "official" ? "Preguntas tipo test" : "Teoría"}
+                          {f.role === "official"
+                            ? tr("Preguntas tipo test", "Multiple-choice exam")
+                            : tr("Teoría", "Theory")}
                         </span>
                         {figCount > 0 && (
                           <span className="rounded-md bg-[var(--primary)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--primary)]">
-                            {figCount} figura{figCount === 1 ? "" : "s"}
+                            {tr(
+                              `${figCount} figura${figCount === 1 ? "" : "s"}`,
+                              `${figCount} figure${figCount === 1 ? "" : "s"}`
+                            )}
                           </span>
                         )}
                       </div>
                       <p className="mt-1 text-xs text-[var(--text-muted)] tabular-nums">
                         {formatBytes(f.sizeBytes)}
                         {f.chunkCount > 0
-                          ? ` · ${f.coveredChunkCount}/${f.chunkCount} fragmentos cubiertos (${covPct}%)`
-                          : " · Solo metadatos (texto no disponible)"}
+                          ? tr(
+                              ` · ${f.coveredChunkCount}/${f.chunkCount} fragmentos cubiertos (${covPct}%)`,
+                              ` · ${f.coveredChunkCount}/${f.chunkCount} chunks covered (${covPct}%)`
+                            )
+                          : tr(
+                              " · Solo metadatos (texto no disponible)",
+                              " · Metadata only (text unavailable)"
+                            )}
                       </p>
                       {f.styleSummary && (
                         <p className="mt-1 text-xs text-[var(--accent-violet)]">
-                          Estilo: {f.styleSummary}
+                          {tr("Estilo:", "Style:")} {f.styleSummary}
                         </p>
                       )}
                     </div>
@@ -2877,7 +3386,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                       type="button"
                       onClick={() => void props.onDeleteSourceFile(f.id)}
                       className="inline-flex min-h-[34px] items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--accent-bad)] hover:border-[var(--accent-bad)]"
-                      aria-label={`Eliminar ${f.name}`}
+                      aria-label={tr(`Eliminar ${f.name}`, `Delete ${f.name}`)}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -2916,19 +3425,23 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold">
-                  Preguntas generadas desde teoría (
-                  {theoryCandidates.filter((x) => x.selected).length}/
-                  {theoryCandidates.length})
+                  {tr(
+                    `Preguntas generadas desde teoría (${theoryCandidates.filter((x) => x.selected).length}/${theoryCandidates.length})`,
+                    `Questions generated from theory (${theoryCandidates.filter((x) => x.selected).length}/${theoryCandidates.length})`
+                  )}
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Revisa las preguntas, gráficas y figuras vinculadas antes de guardar.
+                  {tr(
+                    "Revisa las preguntas, gráficas y figuras vinculadas antes de guardar.",
+                    "Review questions, charts, and linked figures before saving."
+                  )}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setTheoryCandidates(null)}
                 className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface2)]"
-                aria-label="Cerrar vista previa"
+                aria-label={tr("Cerrar vista previa", "Close preview")}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2943,8 +3456,10 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
             {theoryChunkTotal > theoryChunkCursor && upload && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-cyan)]/40 bg-[var(--accent-cyan)]/10 px-3.5 py-2 text-xs">
                 <span className="text-[var(--text)]">
-                  Procesados <strong>{theoryChunkCursor}</strong> de{" "}
-                  <strong>{theoryChunkTotal}</strong> fragmentos de teoría.
+                  {tr("Procesados", "Processed")}{" "}
+                  <strong>{theoryChunkCursor}</strong> {tr("de", "of")}{" "}
+                  <strong>{theoryChunkTotal}</strong>{" "}
+                  {tr("fragmentos de teoría.", "theory chunks.")}
                 </span>
                 <button
                   type="button"
@@ -2953,7 +3468,9 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 text-xs font-bold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Generar del siguiente tramo</span>
+                  <span>
+                    {tr("Generar del siguiente tramo", "Generate next batch")}
+                  </span>
                 </button>
               </div>
             )}
@@ -2968,7 +3485,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 onClick={() => setTheoryCandidates(null)}
                 className="min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-semibold"
               >
-                Descartar
+                {tr("Descartar", "Discard")}
               </button>
               <button
                 type="button"
@@ -2982,7 +3499,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface2)] px-4 text-xs font-bold hover:border-[var(--accent-ok)] disabled:opacity-50"
               >
                 <Check className="h-4 w-4 text-[var(--accent-ok)]" />
-                <span>Guardar en banco</span>
+                <span>{tr("Guardar en banco", "Save to bank")}</span>
               </button>
               {props.onGoToQuiz && (
                 <button
@@ -2997,7 +3514,7 @@ export function SubjectsFilesTab(props: SubjectsFilesTabProps) {
                   className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--accent-ok)] px-4 text-xs font-bold text-[#0b1120] hover:opacity-90 disabled:opacity-50"
                 >
                   <Check className="h-4 w-4" />
-                  <span>Guardar e ir a Test</span>
+                  <span>{tr("Guardar e ir a Test", "Save and go to Quiz")}</span>
                 </button>
               )}
             </div>

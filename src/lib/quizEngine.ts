@@ -24,7 +24,7 @@ import type {
 export const MAX_CHUNK_CONTENT_LEN = 12000;
 
 export const FIXED_OPT_RE =
-  /(las\s+dos|las\s+3|las\s+tres|todas\s+las|todas\s+salvo|todas\s+excepto|ninguna\s+de\s+las|ninguna\s+de\s+ellas|ambas\s+(son|anteriores|respuestas|opciones)|ninguna\s+es\s+v[áa]lida|ninguna\s+es\s+correcta|ninguna\s+de\s+las\s+anteriores\s+respuestas|todas\s+son\s+correctas|todas\s+son\s+ciertas|todas\s+son\s+verdaderas|todas\s+son\s+falsas|todas\s+anteriores|todas\s+las\s+respuestas|solo\s+la\s+(primera|segunda|tercera|cuarta|anterior|opci[óo]n|respuesta)|[úu]nicamente\s+la\s+(primera|segunda|tercera|cuarta|anterior|opci[óo]n|respuesta)|(la\s+)?(primera|segunda|tercera|cuarta)\s+y\s+(la\s+)?(primera|segunda|tercera|cuarta)|\b[a-f]\s*\)\s*(,|y|e)\s*[a-f]\s*\)|\b(las\s+)?(opciones|respuestas)\s+[a-f]\s*(,|y|e)\s*[a-f]\b|^\s*[a-f]\s*\)\s*y\s*[a-f]\s*\)?\b|^\s*[a-f]\s+y\s+[a-f]\s*(son|es)?\s*(correct|verdader|fals|v[áa]lid|ciert|ciertas)?\s*\.?$|^\s*[a-f]\s*,\s*[a-f]\s+y\s+[a-f]\b|\b[a-f]\s+y\s+[a-f]\s+son\s+(correct|verdader|fals|v[áa]lid|ciert)|\b[a-f]\s*\)\s+es\s+correct|\b[a-f]\s*\)\s+no\s+es\s+correct|\b(solo|únicamente|unicamente)\s+(la\s+)?[a-f]\s*\)?\b|\b(ninguna|todas)\s+son\s+(v[áa]lidas|correctas|falsas|verdaderas)\b|\b(ninguna|todas)\s+es\s+correcta\b)/i;
+  /(las\s+dos|las\s+3|las\s+tres|todas\s+las|todas\s+salvo|todas\s+excepto|ninguna\s+de\s+las|ninguna\s+de\s+ellas|ambas\s+(son|anteriores|respuestas|opciones)|ninguna\s+es\s+v[áa]lida|ninguna\s+es\s+correcta|ninguna\s+de\s+las\s+anteriores\s+respuestas|todas\s+son\s+correctas|todas\s+son\s+ciertas|todas\s+son\s+verdaderas|todas\s+son\s+falsas|todas\s+anteriores|todas\s+las\s+respuestas|solo\s+la\s+(primera|segunda|tercera|cuarta|anterior|opci[óo]n|respuesta)|[úu]nicamente\s+la\s+(primera|segunda|tercera|cuarta|anterior|opci[óo]n|respuesta)|(la\s+)?(primera|segunda|tercera|cuarta)\s+y\s+(la\s+)?(primera|segunda|tercera|cuarta)|all\s+of\s+the\s+above|none\s+of\s+the\s+above|both\s+(a\s+and\s+b|answers|options|are\s+correct)|all\s+(answers|options)\s+are\s+(correct|true|false)|none\s+(is|are)\s+(correct|valid)|only\s+(option\s+)?[a-f]\b|\b[a-f]\s+and\s+[a-f]\s+(are\s+)?(correct|true|false)|\b[a-f]\s*\)\s*(,|y|e|and)\s*[a-f]\s*\)|\b(las\s+)?(opciones|respuestas)\s+[a-f]\s*(,|y|e)\s*[a-f]\b|^\s*[a-f]\s*\)\s*y\s*[a-f]\s*\)?\b|^\s*[a-f]\s+y\s+[a-f]\s*(son|es)?\s*(correct|verdader|fals|v[áa]lid|ciert|ciertas)?\s*\.?$|^\s*[a-f]\s*,\s*[a-f]\s+y\s+[a-f]\b|\b[a-f]\s+y\s+[a-f]\s+son\s+(correct|verdader|fals|v[áa]lid|ciert)|\b[a-f]\s*\)\s+es\s+correct|\b[a-f]\s*\)\s+no\s+es\s+correct|\b(solo|únicamente|unicamente)\s+(la\s+)?[a-f]\s*\)?\b|\b(ninguna|todas)\s+son\s+(v[áa]lidas|correctas|falsas|verdaderas)\b|\b(ninguna|todas)\s+es\s+correcta\b)/i;
 
 const ES_STOPWORDS = new Set([
   "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al",
@@ -38,16 +38,24 @@ const ES_STOPWORDS = new Set([
   "correcta", "incorrecta", "falsa", "verdadera", "indica", "senala", "segun",
   "respecto", "puede", "debe", "hacer", "cuyo", "cuya", "hay", "tiene",
   "tambien", "porque", "hacia",
+  // Common English stopwords for English PDFs
+  "the", "an", "of", "to", "in", "for", "on", "with", "at", "by", "from",
+  "as", "is", "are", "was", "were", "be", "been", "being", "that", "this",
+  "these", "those", "which", "what", "who", "whom", "where", "when", "why",
+  "how", "and", "or", "but", "if", "then", "than", "so", "it", "its", "their",
+  "there", "can", "could", "should", "would", "may", "might", "must", "will",
+  "following", "statement", "statements", "correct", "incorrect", "true", "false",
+  "according", "regarding", "about", "into", "over", "under", "between", "does",
 ]);
 
 const CRITICAL_SHORT_TOKENS = new Set([
-  "no", "ni", "si", "sin",
+  "no", "ni", "si", "sin", "not",
   "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
   "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx",
 ]);
 
 const NEGATION_RE =
-  /\b(no|ni|nunca|jamas|tampoco|ningun|ninguna|ninguno|sin|excepto|salvo|incorrecta|incorrecto|falsa|falso|excepcion|carece|prohibid[oa]|no es|no son|no puede|no podra|no podran|no corresponde|no procede)\b/;
+  /\b(no|ni|nunca|jamas|tampoco|ningun|ninguna|ninguno|sin|excepto|salvo|incorrecta|incorrecto|falsa|falso|excepcion|carece|prohibid[oa]|no es|no son|no puede|no podra|no podran|no corresponde|no procede|not|never|none|neither|nor|without|except|incorrect|false|cannot|lacks|forbidden)\b/;
 
 const LEGAL_REF_RE =
   /\b(?:art(?:iculo)?|titulo|capitulo|seccion|disposicion|ley)\s+([0-9]+|[ivxlcdm]+)\b/g;
@@ -225,20 +233,22 @@ export function findDuplicateSourceFile<
   return null;
 }
 
-export function formatPenalty(pen: number): string {
+export function formatPenalty(pen: number, lang: "es" | "en" = "es"): string {
   const p = Number(pen) || 0;
   if (p === 0) return "0";
   if (Math.abs(p - 1 / 3) < 0.005) return "−1/3";
   if (Math.abs(p - 0.25) < 0.005) return "−1/4";
   if (Math.abs(p - 0.5) < 0.005) return "−1/2";
   if (Math.abs(p - 1) < 0.005) return "−1";
-  return `−${p.toFixed(2).replace(".", ",")}`;
+  const dec = p.toFixed(2);
+  return `−${lang === "en" ? dec : dec.replace(".", ",")}`;
 }
 
-export function formatScoreSigned(v: number): string {
+export function formatScoreSigned(v: number, lang: "es" | "en" = "es"): string {
   const n = Number(v) || 0;
-  if (Math.abs(n) < 0.001) return "0,00";
-  return `${n > 0 ? "+" : ""}${n.toFixed(2).replace(".", ",")}`;
+  if (Math.abs(n) < 0.001) return lang === "en" ? "0.00" : "0,00";
+  const dec = n.toFixed(2);
+  return `${n > 0 ? "+" : ""}${lang === "en" ? dec : dec.replace(".", ",")}`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -421,7 +431,14 @@ export function shuffleQuestionForSession(q: Question): Question {
   const correctIndices = [...q.correctIndices].sort((a, b) => a - b);
   if (q.type === "tf") {
     const isFalse = correctIndices[0] === 1;
-    return { ...q, options: ["Verdadero", "Falso"], correctIndices: [isFalse ? 1 : 0] };
+    const isEnglishTf =
+      /^true$/i.test(String(options[0] || "").trim()) &&
+      /^false$/i.test(String(options[1] || "").trim());
+    return {
+      ...q,
+      options: isEnglishTf ? ["True", "False"] : ["Verdadero", "Falso"],
+      correctIndices: [isFalse ? 1 : 0],
+    };
   }
   if (options.some((o) => FIXED_OPT_RE.test(o))) {
     return { ...q, options, correctIndices };
@@ -488,56 +505,98 @@ export function scoreQuestion(
     : { status: "bad", score: -p, maxScore: 1, label: "Incorrecta" };
 }
 
+export function formatScoreResultLabel(
+  result: ScoreResult,
+  lang: "es" | "en" = "es"
+): string {
+  if (lang !== "en") return result.label;
+  if (result.status === "blank") return "Blank";
+  if (result.status === "ok") return "Correct";
+  if (result.label.includes("todo o nada")) return "Incorrect (all or nothing)";
+  const match = result.label.match(/\((\d+)\/(\d+)\s+aciertos,\s+(\d+)\s+error/);
+  if (match) {
+    const [, hits, k, wrong] = match;
+    const prefix = result.status === "partial" ? "Partial" : "Incorrect";
+    return `${prefix} (${hits}/${k} right, ${wrong} wrong)`;
+  }
+  return result.status === "partial" ? "Partial" : "Incorrect";
+}
+
 export function buildEvLines(
   types: QuestionType[],
   penalty: number,
   optsCount: number,
   multiCriterion: MultiCriterion | null,
-  partialFloor: PartialFloor
+  partialFloor: PartialFloor,
+  lang: "es" | "en" = "es"
 ): string[] {
   const p = Math.max(0, Number(penalty) || 0);
   const lines: string[] = [];
+  const isEn = lang === "en";
 
   const singleLine = (label: string, n: number) => {
     if (p === 0) {
-      return `${label} (${n} op., sin penalización): conviene arriesgar siempre (EV azar = +${(
-        1 / n
-      ).toFixed(2)}).`;
+      return isEn
+        ? `${label} (${n} opt., no penalty): always worth guessing (random EV = +${(
+            1 / n
+          ).toFixed(2)}).`
+        : `${label} (${n} op., sin penalización): conviene arriesgar siempre (EV azar = +${(
+            1 / n
+          ).toFixed(2)}).`;
     }
     const ev = (1 - (n - 1) * p) / n;
     const pStar = (p / (1 + p)) * 100;
-    const verdict =
-      ev > 0.005
+    const verdict = isEn
+      ? ev > 0.005
+        ? "worth guessing"
+        : ev < -0.005
+          ? "losing on average"
+          : "neutral"
+      : ev > 0.005
         ? "compensa arriesgar"
         : ev < -0.005
           ? "al azar pierdes"
           : "neutro";
-    return `${label} (${n} op., ${formatPenalty(p)}): EV azar = ${
-      ev >= 0 ? "+" : ""
-    }${ev.toFixed(2)} (${verdict}). Umbral confianza: ${pStar.toFixed(0)}%.`;
+    return isEn
+      ? `${label} (${n} opt., ${formatPenalty(p, lang)}): random EV = ${
+          ev >= 0 ? "+" : ""
+        }${ev.toFixed(2)} (${verdict}). Confidence threshold: ${pStar.toFixed(0)}%.`
+      : `${label} (${n} op., ${formatPenalty(p, lang)}): EV azar = ${
+          ev >= 0 ? "+" : ""
+        }${ev.toFixed(2)} (${verdict}). Umbral confianza: ${pStar.toFixed(0)}%.`;
   };
 
   if (types.includes("single")) {
-    lines.push(singleLine("Única", Math.max(2, optsCount || 4)));
+    lines.push(singleLine(isEn ? "Single" : "Única", Math.max(2, optsCount || 4)));
   }
   if (types.includes("tf")) {
-    lines.push(singleLine("V/F", 2));
+    lines.push(singleLine(isEn ? "T/F" : "V/F", 2));
   }
   if (types.includes("multi")) {
     if (!multiCriterion) {
       lines.push(
-        "Múltiple: elige criterio obligatorio (Todo o nada o Parcial proporcional)."
+        isEn
+          ? "Multiple: choose a required grading rule (All or nothing or Proportional partial)."
+          : "Múltiple: elige criterio obligatorio (Todo o nada o Parcial proporcional)."
       );
     } else if (multiCriterion === "all_or_nothing") {
       lines.push(
-        `Múltiple (Todo o nada): +1 solo con el conjunto exacto; otro intento puntúa ${formatPenalty(
-          p
-        )}.`
+        isEn
+          ? `Multiple (All or nothing): +1 only for exact set; any other attempt scores ${formatPenalty(
+              p,
+              lang
+            )}.`
+          : `Múltiple (Todo o nada): +1 solo con el conjunto exacto; otro intento puntúa ${formatPenalty(
+              p,
+              lang
+            )}.`
       );
     } else {
-      const fl = partialFloor === "penalty" ? formatPenalty(p) : "0";
+      const fl = partialFloor === "penalty" ? formatPenalty(p, lang) : "0";
       lines.push(
-        `Múltiple (Parcial proporcional): +1/k por acierto y −1/k por error marcado (suelo ${fl}).`
+        isEn
+          ? `Multiple (Proportional partial): +1/k per right choice and −1/k per wrong choice (floor ${fl}).`
+          : `Múltiple (Parcial proporcional): +1/k por acierto y −1/k por error marcado (suelo ${fl}).`
       );
     }
   }
@@ -877,7 +936,8 @@ export function validateAiQuestions(
   fallbackOrigin: QuestionOrigin = "variant",
   fallbackBlockId = "",
   fallbackTopicId = "unclassified",
-  figureLookup: FigureLookupEntry[] = []
+  figureLookup: FigureLookupEntry[] = [],
+  contentLanguage: "es" | "en" = "es"
 ): { candidates: CandidateQuestion[]; warnings: string[] } {
   const arr = Array.isArray(rawList) ? rawList : [];
   const blockSet = new Set(blocks.map((b) => b.id));
@@ -908,7 +968,7 @@ export function validateAiQuestions(
         )
       : [];
     if (type === "tf") {
-      options = ["Verdadero", "Falso"];
+      options = contentLanguage === "en" ? ["True", "False"] : ["Verdadero", "Falso"];
     }
     if (options.length < 2 || options.length > 6) {
       warnings.push(
